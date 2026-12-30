@@ -1,12 +1,17 @@
 ## Unreleased
 
-- Reuse service-data filter snapshots across scan results.
-
+- Drain Android L2CAP writes on local close with a 15-second deadline.
+  Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
+- On Android, surface discovery failures, retire stalled GATT queues and isolate
+  detached clients. Restore notification state on failure, handle batched scans
+  and missing adapters, expand short companion UUIDs, and fix connection,
+  security, MTU and L2CAP stream lifetimes.
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
+- Reuse service-data filter snapshots across scan results.
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 
