@@ -2,23 +2,6 @@
 
 set -euo pipefail
 
-usage() {
-  echo "Usage: $0 [--dry-run|--publish]"
-}
-
-mode="--dry-run"
-if [[ $# -gt 1 ]]; then
-  usage >&2
-  exit 64
-fi
-if [[ $# -eq 1 ]]; then
-  mode="$1"
-fi
-if [[ "$mode" != "--dry-run" && "$mode" != "--publish" ]]; then
-  usage >&2
-  exit 64
-fi
-
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 packages=(
   quick_blue_platform_interface
@@ -75,15 +58,4 @@ for package in "${packages[@]:0:${#packages[@]}-1}"; do
     echo "quick_blue does not depend on $package $expected_constraint" >&2
     exit 65
   fi
-done
-
-publish_args=(publish --dry-run --ignore-warnings)
-if [[ "$mode" == "--publish" ]]; then
-  publish_args=(publish)
-fi
-
-echo "QuickBlue $release_version ($mode)"
-for package in "${packages[@]}"; do
-  echo "Publishing $package"
-  dart pub -C "$repo_root/$package" "${publish_args[@]}"
 done
