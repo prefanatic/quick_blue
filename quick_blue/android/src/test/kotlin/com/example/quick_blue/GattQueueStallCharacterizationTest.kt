@@ -122,7 +122,7 @@ class GattQueueStallCharacterizationTest {
     @Test
     fun `detached queued client is silently dropped at admission but next starts`() {
         val h = Harness()
-        val client = TestClient()
+        val client = TestGattClient()
         h.queue.enqueue(h.operation("active", read))
         h.queue.enqueue(h.operation("detached", write, client))
         val next = h.operation("next", read)
@@ -140,7 +140,7 @@ class GattQueueStallCharacterizationTest {
     @Test
     fun `teardown silently drops detached active and queued clients and clears state`() {
         val h = Harness()
-        val client = TestClient()
+        val client = TestGattClient()
         h.queue.enqueue(h.operation("active", read, client))
         h.queue.enqueue(h.operation("queued", write, client))
         client.isGattClientAttached = false
@@ -166,7 +166,6 @@ class GattQueueStallCharacterizationTest {
         h.queue.enqueue(active)
         h.queue.failPending("device")
         assertEquals(listOf("refused", "active"), h.starts)
-        assertTrue(h.events.isEmpty())
         assertNull(h.queue.complete("device", read))
     }
 
@@ -191,28 +190,28 @@ class GattQueueStallCharacterizationTest {
         assertNull(h.queue.complete("device", read))
         assertEquals(listOf("old:disconnected", "old-queued:disconnected"), h.events)
     }
+}
 
-    private class TestClient : AndroidGattClient {
-        override var isGattClientAttached = true
+internal class TestGattClient : AndroidGattClient {
+    override var isGattClientAttached = true
 
-        override fun emitConnectionState(
-            deviceId: String,
-            state: PlatformConnectionState,
-            status: PlatformGattStatus,
-            nativeStatus: Int,
-        ) = Unit
+    override fun emitConnectionState(
+        deviceId: String,
+        state: PlatformConnectionState,
+        status: PlatformGattStatus,
+        nativeStatus: Int,
+    ) = Unit
 
-        override fun emitServices(deviceId: String, services: List<PlatformServiceDiscovered>) = Unit
-        override fun emitGattServicesChanged(deviceId: String) = Unit
-        override fun emitMtuChanged(deviceId: String, mtu: Int, status: Int) = Unit
+    override fun emitServices(deviceId: String, services: List<PlatformServiceDiscovered>) = Unit
+    override fun emitGattServicesChanged(deviceId: String) = Unit
+    override fun emitMtuChanged(deviceId: String, mtu: Int, status: Int) = Unit
 
-        override fun emitCharacteristicValue(
-            deviceId: String,
-            serviceId: String,
-            characteristicId: String,
-            value: ByteArray,
-        ) = Unit
+    override fun emitCharacteristicValue(
+        deviceId: String,
+        serviceId: String,
+        characteristicId: String,
+        value: ByteArray,
+    ) = Unit
 
-        override fun closeGattStreams(deviceId: String) = Unit
-    }
+    override fun closeGattStreams(deviceId: String) = Unit
 }

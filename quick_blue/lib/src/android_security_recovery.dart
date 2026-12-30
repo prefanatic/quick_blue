@@ -44,30 +44,22 @@ final class AndroidSecurityRecovery {
           break;
       }
 
-      final implicitState = await _waitForBondStart(
+      var state = await _waitForBondStart(
         observation,
         afterEventSequence: initialEventSequence,
       );
-      if (implicitState == BluetoothBondState.bonded) {
-        return QuickBlueSecurityRecoveryResult.recovered;
-      }
-      if (implicitState == BluetoothBondState.bonding) {
-        return await _waitForBondCompletion(
+      if (state == null) {
+        final explicitPairEventSequence = observation.eventSequence;
+        await startPairing(deviceId).timeout(bondStateQueryTimeout);
+        state = await _waitForBondStart(
           observation,
-          afterEventSequence: observation.eventSequence,
+          afterEventSequence: explicitPairEventSequence,
         );
       }
-
-      final explicitPairEventSequence = observation.eventSequence;
-      await startPairing(deviceId).timeout(bondStateQueryTimeout);
-      final explicitState = await _waitForBondStart(
-        observation,
-        afterEventSequence: explicitPairEventSequence,
-      );
-      if (explicitState == BluetoothBondState.bonded) {
+      if (state == BluetoothBondState.bonded) {
         return QuickBlueSecurityRecoveryResult.recovered;
       }
-      if (explicitState == BluetoothBondState.bonding) {
+      if (state == BluetoothBondState.bonding) {
         return await _waitForBondCompletion(
           observation,
           afterEventSequence: observation.eventSequence,
@@ -157,7 +149,11 @@ final class _AndroidBondStateObservation {
 
     try {
       if (!wait.completer.isCompleted) {
-        final currentState = await readCurrentState();
+        // Listen for asynchronous failures before suspending on the snapshot.
+        final currentState = await Future.any([
+          wait.completer.future,
+          readCurrentState(),
+        ]);
         if (!wait.completer.isCompleted &&
             targetStates.contains(currentState)) {
           wait.completer.complete(currentState);

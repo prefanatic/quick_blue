@@ -36,13 +36,15 @@ import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.PluginRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
@@ -58,6 +60,7 @@ import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 
 private const val SELECT_DEVICE_REQUEST_CODE = 10011
@@ -118,16 +121,20 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         Log.d("QuickBluePlugin", "onDetachedFromEngine")
-        bluetoothManager.adapter.bluetoothLeScanner?.stopScan(scanCallback)
         isAttachedToEngine = false
+        try {
+            stopScan()
+        } catch (error: SecurityException) {
+            Log.w("QuickBluePlugin", "Scan permission revoked during detach", error)
+        } catch (error: IllegalStateException) {
+            Log.w("QuickBluePlugin", "Scanner unavailable during detach", error)
+        }
 
         val unclaimedNotifications = AndroidGattBroker.detach(this)
         disableUnclaimedNotifications(unclaimedNotifications)
 
-        executor.execute {
-            streamDelegates.values.forEach(L2CapStreamDelegate::close)
-            streamDelegates.clear()
-        }
+        streamDelegates.values.forEach(L2CapStreamDelegate::abort)
+        streamDelegates.clear()
 
         QuickBlueApi.setUp(binding.binaryMessenger, null)
         quickBlueFlutterApi = null
@@ -194,7 +201,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
     private var activity: Activity? = null
 
     private val executor: Executor = Executor { it.run() }
-    private val streamDelegates = mutableMapOf<String, L2CapStreamDelegate>()
+    private val streamDelegates = java.util.concurrent.ConcurrentHashMap<String, L2CapStreamDelegate>()
     private val pendingPairRegistry = PendingPairRegistry(
         scheduleTimeout = { action ->
             mainThreadHandler.postDelayed(action, PAIRING_TIMEOUT_MILLIS)
@@ -265,10 +272,6 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         mainThreadHandler.post {
             if (!isAttachedToEngine) return@post
             sendToFlutter { api ->
-                if (services.isEmpty()) {
-                    api.onServiceDiscoveryComplete(deviceId)
-                    return@sendToFlutter
-                }
                 services.forEach { service ->
                     api.onServiceDiscovered(service)
                 }
@@ -301,7 +304,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
                     PlatformMtuChange(deviceId = deviceId, mtu = mtu.toLong())
                 )
             } else {
-                mtuChangedListener.onMtuError(status)
+                mtuChangedListener.onMtuError(deviceId, status)
             }
         }
     }
@@ -329,7 +332,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
     }
 
     override fun closeGattStreams(deviceId: String) {
-        streamDelegates.remove(deviceId)?.close()
+        streamDelegates[deviceId]?.abort()
     }
 
     private fun disableUnclaimedNotifications(keys: List<NotificationKey>) {
@@ -346,7 +349,9 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
                 GattOperation(
                     deviceId = key.deviceId,
                     kind = GattOperationKind.WRITE_DESCRIPTOR,
-                    start = {
+                    start = cleanup@{
+                        // A queued enable from another engine may have run since detach.
+                        if (!AndroidGattBroker.canDisableNotifications(key, gatt)) return@cleanup false
                         descriptor.value = BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
                         it.setCharacteristicNotification(characteristic, false) &&
                             it.writeDescriptor(descriptor)
@@ -364,8 +369,9 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         }
     }
 
-    private fun attachedGatt(deviceId: String): BluetoothGatt? =
+    private fun attachedGatt(deviceId: String): BluetoothGatt =
         AndroidGattBroker.attachedGatt(this, deviceId)
+            ?: throw FlutterError("IllegalArgument", "Unknown deviceId: $deviceId", null)
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanFailed(errorCode: Int) {
@@ -392,29 +398,12 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>?) {
+            results.orEmpty().forEach { onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
         }
     }
 
     override fun isBluetoothAvailable(): Boolean {
-        val hasPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // Android 12+ (API 31+): BLUETOOTH_CONNECT required
-            ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            // API 26-30: BLUETOOTH and BLUETOOTH_ADMIN required
-            val bluetoothPerm = ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH
-            ) == PackageManager.PERMISSION_GRANTED
-            val adminPerm = ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH_ADMIN
-            ) == PackageManager.PERMISSION_GRANTED
-            bluetoothPerm && adminPerm
-        }
-        return hasPermission && bluetoothManager.adapter.isEnabled
+        return context.hasBluetoothPermission() && bluetoothManager.adapter?.isEnabled == true
     }
 
     override fun capabilities(): PlatformCapabilities {
@@ -477,18 +466,18 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         scanOptions.numOfMatches?.let {
             settingsBuilder.setNumOfMatches(it.toAndroidScanNumOfMatches())
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            scanOptions.legacy?.let { settingsBuilder.setLegacy(it) }
-            scanOptions.phy?.let { settingsBuilder.setPhy(it.toAndroidScanPhy()) }
-        }
+        scanOptions.legacy?.let { settingsBuilder.setLegacy(it) }
+        scanOptions.phy?.let { settingsBuilder.setPhy(it.toAndroidScanPhy()) }
 
         val settings = settingsBuilder.build()
-        bluetoothManager.adapter.bluetoothLeScanner?.startScan(filters, settings, scanCallback)
+        val scanner = bluetoothManager.adapter?.bluetoothLeScanner
+            ?: throw FlutterError("Unavailable", "Bluetooth scanning is unavailable", null)
+        scanner.startScan(filters, settings, scanCallback)
     }
 
     override fun stopScan() {
         activeScanRssi = null
-        bluetoothManager.adapter.bluetoothLeScanner?.stopScan(scanCallback)
+        bluetoothManager.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
     }
 
     override fun connectedDeviceIds(serviceUuids: List<String>): List<String> {
@@ -509,19 +498,13 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
                 serviceUuidsForGatt.containsAll(targetServiceUuids)
             }
             .map { it.device.address }
-            .distinct()
     }
 
     override fun connect(deviceId: String) {
         ensureBluetoothConnectPermission()
 
-        executor.execute {
-            AndroidGattBroker.connect(
-                this,
-                context,
-                bluetoothManager.adapter.getRemoteDevice(deviceId),
-            )
-        }
+        val device = remoteDevice(deviceId)
+        AndroidGattBroker.connect(this, context, device)
     }
 
     override fun disconnect(deviceId: String) {
@@ -540,86 +523,53 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
             return
         }
 
-        val started = try {
-            device.createBond()
+        createBond(device, deviceId)
+    }
+
+    private fun createBond(device: BluetoothDevice, deviceId: String) {
+        val fallback = "Failed to start pairing for $deviceId"
+        val message = try {
+            if (device.createBond()) return
+            fallback
         } catch (error: Throwable) {
-            throw FlutterError(
-                "BondFailed",
-                error.message ?: "Failed to start pairing for $deviceId",
-                null
-            )
+            error.message ?: fallback
         }
-        if (!started) {
-            throw FlutterError(
-                "BondFailed",
-                "Failed to start pairing for $deviceId",
-                null
-            )
-        }
+        throw FlutterError("BondFailed", message, null)
     }
 
     override suspend fun pair(deviceId: String) {
-        val device = try {
-            ensureBluetoothConnectPermission()
-            remoteDevice(deviceId)
-        } catch (error: FlutterError) {
-            throw error
-        }
+        ensureBluetoothConnectPermission()
+        val device = remoteDevice(deviceId)
 
         if (device.bondState == BluetoothDevice.BOND_BONDED) {
             return
         }
 
-        try {
-            suspendCancellableCoroutine<Unit> { continuation ->
-                val completer: (Result<Unit>) -> Unit = { result ->
-                    result
-                        .onSuccess { value ->
-                            if (continuation.isActive) continuation.resume(value)
-                        }
-                        .onFailure { error ->
-                            if (continuation.isActive) continuation.resumeWithException(error)
-                        }
-                }
-                continuation.invokeOnCancellation {
-                    pendingPairRegistry.remove(device.address, completer)
-                }
-                pendingPairRegistry.register(device.address, completer)
-
-                if (device.bondState == BluetoothDevice.BOND_BONDING) {
-                    return@suspendCancellableCoroutine Unit
-                }
-
-                val started = try {
-                    device.createBond()
-                } catch (error: Throwable) {
-                    pendingPairRegistry.remove(device.address, completer)
-                    if (continuation.isActive) {
-                        continuation.resumeWithException(
-                            FlutterError(
-                                "BondFailed",
-                                error.message ?: "Failed to start pairing for $deviceId",
-                                null
-                            )
-                        )
+        suspendCancellableCoroutine<Unit> { continuation ->
+            val completer: (Result<Unit>) -> Unit = { result ->
+                result
+                    .onSuccess { value ->
+                        if (continuation.isActive) continuation.resume(value)
                     }
-                    return@suspendCancellableCoroutine Unit
-                }
-                if (!started) {
-                    pendingPairRegistry.remove(device.address, completer)
-                    if (continuation.isActive) {
-                        continuation.resumeWithException(
-                            FlutterError(
-                                "BondFailed",
-                                "Failed to start pairing for $deviceId",
-                                null
-                            )
-                        )
+                    .onFailure { error ->
+                        if (continuation.isActive) continuation.resumeWithException(error)
                     }
-                }
             }
-        } catch (error: CancellationException) {
-            throw error
+            continuation.invokeOnCancellation {
+                pendingPairRegistry.remove(device.address, completer)
+            }
+            pendingPairRegistry.register(device.address, completer)
+
+            if (device.bondState == BluetoothDevice.BOND_BONDING) {
+                return@suspendCancellableCoroutine Unit
+            }
+
+            try {
+                createBond(device, deviceId)
+            } catch (error: FlutterError) {
+                pendingPairRegistry.remove(device.address, completer)
+                completer(Result.failure(error))
+            }
         }
     }
 
@@ -630,13 +580,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
     override suspend fun companionAssociate(
         request: PlatformCompanionAssociationRequest,
     ): PlatformCompanionAssociation? {
-        if (!isCompanionAssociationPlatformSupported()) {
-            throw FlutterError(
-                "UnsupportedAndroidVersion",
-                "Associating companion devices requires Android API 33 or higher",
-                null
-            )
-        }
+        requireCompanionAssociationSupport()
 
         val pairingRequest = try {
             val pairingRequestBuilder = AssociationRequest.Builder()
@@ -694,16 +638,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
                         }
 
                         override fun onAssociationCreated(associationInfo: AssociationInfo) {
-                            complete(
-                                Result.success(
-                                    PlatformCompanionAssociation(
-                                        id = associationInfo.id.toLong(),
-                                        deviceId = associationInfo.deviceMacAddress?.toString(),
-                                        displayName = associationInfo.displayName?.toString(),
-                                        deviceProfile = associationInfo.deviceProfile,
-                                    )
-                                )
-                            )
+                            complete(Result.success(associationInfo.toPlatformAssociation()))
                         }
 
                         override fun onFailure(errorMessage: CharSequence?) {
@@ -735,31 +670,30 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
     }
 
     override fun companionDisassociate(associationId: Long) {
-        if (!isCompanionAssociationPlatformSupported()) {
-            throw FlutterError(
-                "UnsupportedAndroidVersion",
-                "Associating companion devices requires Android API 33 or higher",
-                null
-            )
-        }
+        requireCompanionAssociationSupport()
         companionDeviceManager.disassociate(associationId.toInt())
     }
 
     override fun getCompanionAssociations(): List<PlatformCompanionAssociation> {
+        requireCompanionAssociationSupport()
+
+        return companionDeviceManager.myAssociations.map { it.toPlatformAssociation() }
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.TIRAMISU)
+    private fun AssociationInfo.toPlatformAssociation() = PlatformCompanionAssociation(
+        id = id.toLong(),
+        deviceId = deviceMacAddress?.toString(),
+        displayName = displayName?.toString(),
+        deviceProfile = deviceProfile,
+    )
+
+    private fun requireCompanionAssociationSupport() {
         if (!isCompanionAssociationPlatformSupported()) {
             throw FlutterError(
                 "UnsupportedAndroidVersion",
                 "Associating companion devices requires Android API 33 or higher",
                 null
-            )
-        }
-
-        return companionDeviceManager.myAssociations.map {
-            PlatformCompanionAssociation(
-                id = it.id.toLong(),
-                deviceId = it.deviceMacAddress?.toString(),
-                displayName = it.displayName?.toString(),
-                deviceProfile = it.deviceProfile,
             )
         }
     }
@@ -777,7 +711,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
                 val scanFilterBuilder = ScanFilter.Builder()
                 filter.deviceId?.let { scanFilterBuilder.setDeviceAddress(it) }
                 spec.serviceUuid?.let {
-                    scanFilterBuilder.setServiceUuid(ParcelUuid.fromString(it))
+                    scanFilterBuilder.setServiceUuid(ParcelUuid(it.toBluetoothUuid()))
                 }
                 spec.manufacturerId?.let { id ->
                     spec.manufacturerData?.let { data ->
@@ -794,21 +728,35 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
             }
     }
 
-    override fun discoverServices(deviceId: String) {
-        if (attachedGatt(deviceId) == null) {
-            throw FlutterError("IllegalArgument", "Unknown deviceId: $deviceId", null)
-        }
-        AndroidGattBroker.enqueue(
-            GattOperation(
-                deviceId = deviceId,
-                kind = GattOperationKind.DISCOVER_SERVICES,
-                client = this,
-                start = { it.discoverServices() },
-                onStartFailed = {
-                    sendToFlutter { it.onServiceDiscoveryComplete(deviceId) }
-                },
+    override suspend fun discoverServices(deviceId: String) {
+        attachedGatt(deviceId)
+        awaitGattCompletion<Unit> { complete ->
+            AndroidGattBroker.enqueue(
+                GattOperation(
+                    deviceId = deviceId,
+                    kind = GattOperationKind.DISCOVER_SERVICES,
+                    client = this,
+                    start = { it.discoverServices() },
+                    onComplete = { status, _ ->
+                        if (status == BluetoothGatt.GATT_SUCCESS) {
+                            complete(Result.success(Unit))
+                        } else {
+                            complete(Result.failure(gattError("Service discovery failed", status)))
+                        }
+                    },
+                    onStartFailed = {
+                        complete(Result.failure(FlutterError(
+                            "DiscoveryFailed", "Failed to initiate service discovery", null,
+                        )))
+                    },
+                    onDisconnected = {
+                        complete(Result.failure(FlutterError(
+                            "Disconnected", "Connection lost during service discovery", null,
+                        )))
+                    },
+                )
             )
-        )
+        }
     }
 
     override suspend fun setNotifiable(
@@ -818,12 +766,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         bleInputProperty: PlatformBleInputProperty,
     ) {
         val gatt = attachedGatt(deviceId)
-            ?: throw FlutterError("IllegalArgument", "Unknown deviceId: $deviceId", null)
-        val gattChar = try {
-            gatt.getKnownCharacteristic(service, characteristic)
-        } catch (error: FlutterError) {
-            throw error
-        }
+        val gattChar = gatt.getKnownCharacteristic(service, characteristic)
         val descriptor = gattChar.getDescriptor(DESC__CLIENT_CHAR_CONFIGURATION)
             ?: throw FlutterError(
                 "IllegalArgument",
@@ -840,48 +783,67 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
             service.toBluetoothUuid().toString(),
             characteristic.toBluetoothUuid().toString(),
         )
-        val transition = AndroidGattBroker.updateNotificationClaim(
-            notificationKey,
-            this,
-            bleInputProperty,
-            enable,
-        )
-        val conflictingClaim = transition.conflict
-        if (conflictingClaim != null) {
-            throw FlutterError(
-                "InvalidState",
-                "Another Flutter engine configured $characteristic for " +
-                    "${conflictingClaim.name.lowercase()}",
-                null
-            )
-        }
-        if (!transition.needsNativeWrite) {
-            return
-        }
-
-        fun restoreClaimAfterFailure() {
-            AndroidGattBroker.restoreNotificationClaim(
-                notificationKey,
-                this,
-                transition.previous,
-            )
-        }
-        awaitGattCompletion { complete ->
+        awaitGattCompletion<Unit> { complete ->
+            var previous: PlatformBleInputProperty? = null
+            var localChanged = false
+            var immediate: Result<Unit>? = null
             AndroidGattBroker.enqueue(
                 GattOperation(
                     deviceId = deviceId,
                     kind = GattOperationKind.WRITE_DESCRIPTOR,
                     client = this,
-                    start = {
-                        descriptor.value = value
-                        it.setCharacteristicNotification(descriptor.characteristic, enable) &&
-                            it.writeDescriptor(descriptor)
+                    start = { current ->
+                        // Apply each claim only when its descriptor reaches the head
+                        // of the queue. A failed write rolls back before the next one.
+                        val transition = AndroidGattBroker.updateNotificationClaim(
+                            notificationKey, this, bleInputProperty, enable,
+                        )
+                        previous = transition.previous
+                        val conflict = transition.conflict
+                        if (conflict != null) {
+                            immediate = Result.failure(FlutterError(
+                                "InvalidState",
+                                "Another Flutter engine configured $characteristic for " +
+                                    conflict.name.lowercase(),
+                                null,
+                            ))
+                            false
+                        } else if (!transition.needsNativeWrite) {
+                            immediate = Result.success(Unit)
+                            false
+                        } else {
+                            descriptor.value = value
+                            localChanged = current.setCharacteristicNotification(gattChar, enable)
+                            localChanged && current.writeDescriptor(descriptor)
+                        }
+                    },
+                    rollback = {
+                        if (immediate == null) {
+                            val enabled = AndroidGattBroker.restoreNotificationClaim(
+                                notificationKey, this, previous,
+                            )
+                            if (localChanged && enabled != enable) {
+                                val restored = try {
+                                    gatt.setCharacteristicNotification(gattChar, enabled)
+                                } catch (error: SecurityException) {
+                                    Log.w("QuickBluePlugin", "Cannot restore notification delivery", error)
+                                    false
+                                }
+                                if (!restored) {
+                                    Log.w("QuickBluePlugin", "Notification rollback failed for $characteristic")
+                                    // A failed last-owner disable left local delivery off.
+                                    // Do not retain a claim that cannot receive updates.
+                                    if (enabled) AndroidGattBroker.restoreNotificationClaim(
+                                        notificationKey, this, null,
+                                    )
+                                }
+                            }
+                        }
                     },
                     onComplete = { status, _ ->
                         if (status == BluetoothGatt.GATT_SUCCESS) {
                             complete(Result.success(Unit))
                         } else {
-                            restoreClaimAfterFailure()
                             complete(
                                 Result.failure(
                                     gattError(
@@ -893,19 +855,13 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
                         }
                     },
                     onStartFailed = {
-                        restoreClaimAfterFailure()
-                        complete(
-                            Result.failure(
-                                FlutterError(
-                                    "DescriptorWriteFailed",
-                                    "Failed to initiate descriptor write for $characteristic",
-                                    null
-                                )
-                            )
-                        )
+                        complete(immediate ?: Result.failure(FlutterError(
+                            "DescriptorWriteFailed",
+                            "Failed to initiate descriptor write for $characteristic",
+                            null,
+                        )))
                     },
                     onDisconnected = {
-                        restoreClaimAfterFailure()
                         complete(
                             Result.failure(
                                 FlutterError(
@@ -927,12 +883,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         characteristic: String,
     ): ByteArray {
         val gatt = attachedGatt(deviceId)
-            ?: throw FlutterError("IllegalArgument", "Unknown deviceId: $deviceId", null)
-        val gattChar = try {
-            gatt.getKnownCharacteristic(service, characteristic)
-        } catch (error: FlutterError) {
-            throw error
-        }
+        val gattChar = gatt.getKnownCharacteristic(service, characteristic)
         return awaitGattCompletion { complete ->
             AndroidGattBroker.enqueue(
                 GattOperation(
@@ -989,12 +940,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         bleOutputProperty: PlatformBleOutputProperty,
     ) {
         val gatt = attachedGatt(deviceId)
-            ?: throw FlutterError("IllegalArgument", "Unknown deviceId: $deviceId", null)
-        val gattChar = try {
-            gatt.getKnownCharacteristic(service, characteristic)
-        } catch (error: FlutterError) {
-            throw error
-        }
+        val gattChar = gatt.getKnownCharacteristic(service, characteristic)
 
         val writeType =
             if (bleOutputProperty == PlatformBleOutputProperty.WITHOUT_RESPONSE)
@@ -1054,9 +1000,7 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
     }
 
     override fun requestMtu(deviceId: String, expectedMtu: Long) {
-        if (attachedGatt(deviceId) == null) {
-            throw FlutterError("IllegalArgument", "Unknown deviceId: $deviceId", null)
-        }
+        attachedGatt(deviceId)
         AndroidGattBroker.enqueue(
             GattOperation(
                 deviceId = deviceId,
@@ -1064,10 +1008,10 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
                 client = this,
                 start = { it.requestMtu(expectedMtu.toInt()) },
                 onStartFailed = {
-                    mtuChangedListener.onMtuError(BluetoothGatt.GATT_FAILURE)
+                    mtuChangedListener.onMtuError(deviceId, BluetoothGatt.GATT_FAILURE)
                 },
                 onDisconnected = {
-                    mtuChangedListener.onMtuError(BluetoothGatt.GATT_FAILURE)
+                    mtuChangedListener.onMtuError(deviceId, BluetoothGatt.GATT_FAILURE)
                 },
             )
         )
@@ -1083,71 +1027,65 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         }
 
         val gatt = attachedGatt(deviceId)
-            ?: throw FlutterError("IllegalArgument", "Unknown deviceId: $deviceId", null)
+        if (streamDelegates.containsKey(deviceId)) {
+            throw FlutterError("DeviceBusy", "L2CAP socket already open for $deviceId", null)
+        }
         val socket = gatt.device.createInsecureL2capChannel(psm.toInt())
         awaitGattCompletion { complete ->
-            val delegate = L2CapStreamDelegate(
+            lateinit var delegate: L2CapStreamDelegate
+            fun postEvent(data: ByteArray? = null, error: Exception? = null, closed: Boolean? = null) {
+                mainThreadHandler.post {
+                    // During a local close the pending bridge reply owns completion.
+                    if (delegate.closing) return@post
+                    if (closed == true) {
+                        if (!streamDelegates.remove(deviceId, delegate)) return@post
+                    } else if (streamDelegates[deviceId] !== delegate) {
+                        return@post
+                    }
+                    l2CapSocketEventsListener.onSocketEvent(
+                        PlatformL2CapSocketEvent(
+                            deviceId = gatt.device.address,
+                            data = data,
+                            error = error?.let { it.message ?: "" },
+                            closed = closed,
+                        )
+                    )
+                }
+            }
+            delegate = L2CapStreamDelegate(
                 socket = socket.asL2CapSocket(),
-                // Settles the pending open exactly once: success once the socket is
-                // connected, failure when the connection attempt fails or the socket
-                // is closed before it ever connects. Without this the Dart
-                // `openL2cap` future stays pending forever on those paths.
-                onOpenSettled = { result -> complete(result) },
-                closedCallback = {
-                    mainThreadHandler.post {
-                        l2CapSocketEventsListener.onSocketEvent(
-                            PlatformL2CapSocketEvent(
-                                deviceId = gatt.device.address,
-                                closed = true,
-                            )
-                        )
-                    }
+                onOpenSettled = { result ->
+                    if (result.isFailure) streamDelegates.remove(deviceId, delegate)
+                    complete(result)
                 },
-                streamCallback = {
-                    mainThreadHandler.post {
-                        l2CapSocketEventsListener.onSocketEvent(
-                            PlatformL2CapSocketEvent(
-                                deviceId = gatt.device.address,
-                                data = it,
-                            )
-                        )
-                    }
-                },
-                errorCallback = {
-                    mainThreadHandler.post {
-                        l2CapSocketEventsListener.onSocketEvent(
-                            PlatformL2CapSocketEvent(
-                                deviceId = gatt.device.address,
-                                error = it.message ?: "",
-                            )
-                        )
-                    }
-                },
+                closedCallback = { postEvent(closed = true) },
+                streamCallback = { postEvent(data = it) },
+                errorCallback = { postEvent(error = it) },
             )
 
-            streamDelegates[gatt.device.address] = delegate
+            streamDelegates[deviceId] = delegate
         }
     }
 
-    override fun closeL2cap(deviceId: String) {
-        val delegate = streamDelegates[deviceId]
+    private fun streamDelegate(deviceId: String): L2CapStreamDelegate =
+        streamDelegates[deviceId]
             ?: throw FlutterError(
                 "IllegalArgument",
                 "No stream delegate for deviceId: $deviceId",
                 null
             )
-        delegate.close()
-        streamDelegates.remove(deviceId)
+
+    override suspend fun closeL2cap(deviceId: String) {
+        val delegate = streamDelegate(deviceId)
+        try {
+            delegate.close().await()
+        } finally {
+            streamDelegates.remove(deviceId, delegate)
+        }
     }
 
     override fun writeL2cap(deviceId: String, value: ByteArray) {
-        val delegate = streamDelegates[deviceId]
-            ?: throw FlutterError(
-                "IllegalArgument",
-                "No stream delegate for deviceId: $deviceId",
-                null
-            )
-        delegate.write(value)
+        streamDelegate(deviceId).write(value)
     }
 
     /**
@@ -1187,45 +1125,28 @@ class QuickBluePlugin : FlutterPlugin, PluginRegistry.ActivityResultListener,
         }
     }
 
-    private fun ensureBluetoothScanPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return
-        }
-        if (ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH_SCAN
-            ) == PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        throw FlutterError(
-            "MissingPermission",
-            "Missing Android permission: BLUETOOTH_SCAN",
-            null
-        )
-    }
+    private fun ensureBluetoothScanPermission() =
+        ensurePermission(android.Manifest.permission.BLUETOOTH_SCAN)
 
-    private fun ensureBluetoothConnectPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return
-        }
-        if (ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
+    private fun ensureBluetoothConnectPermission() =
+        ensurePermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+
+    private fun ensurePermission(permission: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, permission) != PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            throw FlutterError(
+                "MissingPermission",
+                "Missing Android permission: ${permission.substringAfterLast('.')}",
+                null
+            )
         }
-        throw FlutterError(
-            "MissingPermission",
-            "Missing Android permission: BLUETOOTH_CONNECT",
-            null
-        )
     }
 
     private fun remoteDevice(deviceId: String): BluetoothDevice {
         return try {
-            bluetoothManager.adapter.getRemoteDevice(deviceId)
+            bluetoothManager.adapter?.getRemoteDevice(deviceId)
+                ?: throw FlutterError("Unavailable", "Bluetooth is unavailable", null)
         } catch (_: IllegalArgumentException) {
             throw FlutterError("IllegalArgument", "Invalid deviceId: $deviceId", null)
         }
@@ -1284,7 +1205,6 @@ internal class L2CapStreamDelegate(
     private val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main,
 ) {
 
-    // A single scope to manage all coroutines for this connection.
     // SupervisorJob ensures that a failure in one child doesn't cancel the entire scope.
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val writeDispatcher = newSingleThreadContext("L2CapWriteThread")
@@ -1292,16 +1212,16 @@ internal class L2CapStreamDelegate(
     // Terminal callbacks (error/closed) are delivered from this scope, which is
     // never cancelled, so they cannot be lost when `scope` is torn down.
     private val callbackScope = CoroutineScope(callbackDispatcher)
+    private val terminal = CompletableDeferred<Unit>()
+    private val pendingWrites = AtomicInteger()
+    @Volatile var closing = false
+        private set
     private val closed = AtomicBoolean(false)
     private val openSettled = AtomicBoolean(false)
 
-    private var readJob: Job? = null
-
     init {
-        // Launch the main connection and reading logic.
         scope.launch {
             try {
-                // 1. Connect the socket
                 socket.connect() // This is a blocking call, so it's run within Dispatchers.IO
 
                 if (closed.get()) {
@@ -1312,12 +1232,10 @@ internal class L2CapStreamDelegate(
                     return@launch
                 }
 
-                // Switch to the callback thread to settle the pending open.
                 withContext(callbackDispatcher) {
                     settleOpen(Result.success(Unit))
                 }
 
-                // 2. Start the read loop
                 startReadLoop()
 
             } catch (e: CancellationException) {
@@ -1326,15 +1244,13 @@ internal class L2CapStreamDelegate(
                 // state, so there is nothing left to report here.
                 throw e
             } catch (e: Exception) {
-                // Catch connection errors or any other exception during setup
-                handleError(e)
+                finish(e)
             }
         }
     }
 
     private fun startReadLoop() {
-        // Launch the read loop in a separate, dedicated coroutine job.
-        readJob = scope.launch {
+        scope.launch {
             try {
                 val buffer = ByteArray(8192) // Allocate buffer once and reuse it
                 while (isActive) { // Loop until the coroutine is cancelled
@@ -1352,33 +1268,48 @@ internal class L2CapStreamDelegate(
                 }
             } catch (e: IOException) {
                 // This is expected when the socket is closed, either locally or remotely.
-                // We don't need to report it as an error unless we want to.
-                // Log.d("L2CapStream", "Socket closed: ${e.message}")
             } catch (e: Exception) {
-                // Catch any other read errors
-                handleError(e)
+                finish(e)
             } finally {
-                // This block executes when the loop breaks or an error occurs.
-                closeConnection()
+                finish(null)
             }
         }
     }
 
+    @Synchronized
     fun write(data: ByteArray) {
-        if (!scope.isActive) return
-
+        check(!closing && !closed.get()) { "L2CAP socket is closing" }
+        pendingWrites.incrementAndGet()
         scope.launch(writeDispatcher) {
             try {
                 socket.outputStream.write(data)
+                pendingWrites.decrementAndGet()
             } catch (e: Exception) {
-                handleError(e)
+                finish(e)
             }
         }
     }
 
-    fun close() {
-        closeConnection()
+    @Synchronized
+    fun close(drainTimeoutMillis: Long = 15_000L): Deferred<Unit> {
+        if (!closing) {
+            closing = true
+            if (pendingWrites.get() == 0) {
+                finish(null)
+            } else {
+                // A blocked write cannot run its own deadline. The first finish
+                // cancels both jobs and closes the socket to interrupt blocked IO.
+                scope.launch {
+                    delay(drainTimeoutMillis)
+                    finish(IOException("L2CAP close timed out draining writes"))
+                }
+                scope.launch(writeDispatcher) { finish(null) }
+            }
+        }
+        return terminal
     }
+
+    fun abort() = finish(null)
 
     private fun settleOpen(result: Result<Unit>) {
         // Exactly once, whether or not the connection ever opened.
@@ -1394,24 +1325,17 @@ internal class L2CapStreamDelegate(
         null,
     )
 
-    private fun handleError(e: Exception) {
-        finish(e)
-    }
-
-    private fun closeConnection() {
-        finish(null)
-    }
-
     /**
      * Claims the terminal state before scheduling any callback: an explicit close
      * racing a failure cannot emit an error after the closed event, and each
      * terminal callback fires at most once. `failure` distinguishes a failed
      * connection from an explicit closure.
      */
-    private fun finish(failure: Exception?) {
-        // Idempotent: the read loop's finally block, handleError() and an explicit
-        // close() can all reach this, but each terminal callback fires at most once.
-        if (!closed.compareAndSet(false, true)) return
+    private fun finish(cause: Exception?) {
+        synchronized(this) { if (!closed.compareAndSet(false, true)) return }
+        val failure = cause ?: if (pendingWrites.get() > 0) {
+            IOException("L2CAP socket closed with pending writes")
+        } else null
 
         // Settle the pending open from the path that claims the terminal state. A
         // close can cancel the connect coroutine before it ever starts, so the
@@ -1433,20 +1357,21 @@ internal class L2CapStreamDelegate(
             }
         )
 
-        // Cancels all coroutines started in this scope (including the read loop).
         scope.cancel()
         writeDispatcher.close()
 
-        try {
+        val result = try {
             socket.close()
-        } catch (e: IOException) {
-            // Can be ignored, as we are cleaning up anyway.
+            failure
+        } catch (e: Exception) {
+            failure ?: e
         }
 
-        // callbackScope is never cancelled, so these callbacks cannot be lost.
+        if (result == null) terminal.complete(Unit)
+        else terminal.completeExceptionally(result)
         callbackScope.launch {
-            if (failure != null) {
-                errorCallback(failure)
+            if (result != null) {
+                errorCallback(result)
             }
             closedCallback()
         }
@@ -1568,35 +1493,33 @@ class BluetoothStateListener(
 
     private fun currentState(): PlatformBluetoothState {
         val adapter = bluetoothManager.adapter ?: return PlatformBluetoothState.UNAVAILABLE
-        if (!hasBluetoothPermission()) {
+        if (!context.hasBluetoothPermission()) {
             return PlatformBluetoothState.UNAUTHORIZED
         }
         return when (adapter.state) {
             BluetoothAdapter.STATE_ON -> PlatformBluetoothState.POWERED_ON
             BluetoothAdapter.STATE_OFF -> PlatformBluetoothState.POWERED_OFF
-            BluetoothAdapter.STATE_TURNING_ON,
-            BluetoothAdapter.STATE_TURNING_OFF -> PlatformBluetoothState.UNKNOWN
             else -> PlatformBluetoothState.UNKNOWN
         }
     }
+}
 
-    private fun hasBluetoothPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            val bluetoothPerm = ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH
-            ) == PackageManager.PERMISSION_GRANTED
-            val adminPerm = ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.BLUETOOTH_ADMIN
-            ) == PackageManager.PERMISSION_GRANTED
-            bluetoothPerm && adminPerm
-        }
+private fun Context.hasBluetoothPermission(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        val bluetoothPerm = ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.BLUETOOTH
+        ) == PackageManager.PERMISSION_GRANTED
+        val adminPerm = ContextCompat.checkSelfPermission(
+            this,
+            android.Manifest.permission.BLUETOOTH_ADMIN
+        ) == PackageManager.PERMISSION_GRANTED
+        bluetoothPerm && adminPerm
     }
 }
 
@@ -1707,8 +1630,12 @@ class MtuChangedListener : MtuChangedStreamHandler() {
         eventSink?.success(result)
     }
 
-    fun onMtuError(errorCode: Int) {
-        eventSink?.error("MtuError", "Error while requesting MTU", errorCode)
+    fun onMtuError(deviceId: String, errorCode: Int) {
+        eventSink?.error(
+            "MtuError",
+            "Error while requesting MTU",
+            mapOf("deviceId" to deviceId, "status" to errorCode),
+        )
     }
 
     fun onEventsDone() {

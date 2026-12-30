@@ -1279,13 +1279,13 @@ interface QuickBlueApi {
   suspend fun companionAssociate(request: PlatformCompanionAssociationRequest): PlatformCompanionAssociation?
   fun companionDisassociate(associationId: Long)
   fun getCompanionAssociations(): List<PlatformCompanionAssociation>
-  fun discoverServices(deviceId: String)
+  suspend fun discoverServices(deviceId: String)
   suspend fun setNotifiable(deviceId: String, service: String, characteristic: String, bleInputProperty: PlatformBleInputProperty)
   suspend fun readValue(deviceId: String, service: String, characteristic: String): ByteArray
   suspend fun writeValue(deviceId: String, service: String, characteristic: String, value: ByteArray, bleOutputProperty: PlatformBleOutputProperty)
   fun requestMtu(deviceId: String, expectedMtu: Long)
   suspend fun openL2cap(deviceId: String, psm: Long)
-  fun closeL2cap(deviceId: String)
+  suspend fun closeL2cap(deviceId: String)
   fun writeL2cap(deviceId: String, value: ByteArray)
 
   companion object {
@@ -1548,13 +1548,15 @@ interface QuickBlueApi {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
             val deviceIdArg = args[0] as String
-            val wrapped: List<Any?> = try {
-              api.discoverServices(deviceIdArg)
-              listOf(null)
-            } catch (exception: Throwable) {
-              MessagesPigeonUtils.wrapError(exception)
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.discoverServices(deviceIdArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
             }
-            reply.reply(wrapped)
           }
         } else {
           channel.setMessageHandler(null)
@@ -1674,13 +1676,15 @@ interface QuickBlueApi {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
             val deviceIdArg = args[0] as String
-            val wrapped: List<Any?> = try {
-              api.closeL2cap(deviceIdArg)
-              listOf(null)
-            } catch (exception: Throwable) {
-              MessagesPigeonUtils.wrapError(exception)
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                api.closeL2cap(deviceIdArg)
+                listOf(null)
+              } catch (exception: Throwable) {
+                MessagesPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
             }
-            reply.reply(wrapped)
           }
         } else {
           channel.setMessageHandler(null)
