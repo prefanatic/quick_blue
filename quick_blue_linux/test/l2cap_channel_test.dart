@@ -51,6 +51,56 @@ void main() {
     expect(allocator.allocations, allocator.frees);
   }
 
+  for (final scenario in ['success', 'partial', 'eintr', 'eagain']) {
+    test('$scenario sends exact bytes and closes once', () async {
+      final payload = Uint8List.fromList(List.generate(150, (i) => i));
+      if (scenario == 'partial') {
+        native.sendResults = List.generate(10, (_) => (7, 0));
+      }
+      if (scenario == 'eintr') native.sendResults = [(-1, L2capErrno.eintr)];
+      if (scenario == 'eagain') {
+        native.sendResults = [(-1, L2capErrno.eagain), (-1, L2capErrno.eagain)];
+      }
+      final socket = await channel().open().timeout(deadline);
+      final events = <BleL2CapSocketEvent>[];
+      final subscription = socket.stream.listen(events.add);
+      var ticks = 0;
+      final heartbeat = Timer.periodic(const Duration(milliseconds: 5), (_) {
+        ticks++;
+      });
+      final watch = Stopwatch()..start();
+      try {
+        socket.sink.add(payload);
+        await until(() => native.sent.length == payload.length);
+        expect(native.sent, orderedEquals(payload));
+        if (scenario == 'eagain') {
+          expect(ticks, greaterThan(1));
+          expect(native.recvCalls, greaterThan(0));
+        }
+        if (scenario == 'success') expect(native.sendCalls, 3);
+        socket.sink.close();
+        socket.sink.close();
+        await until(() => events.any((e) => e is BleL2CapSocketEventClosed));
+        expect(events.whereType<BleL2CapSocketEventOpened>(), isEmpty);
+        expect(native.closeCalls, 1);
+        balanced();
+        print(
+          jsonEncode({
+            'case': scenario,
+            'outcome': 'completed-and-cleaned',
+            'heartbeatTicks': ticks,
+            'elapsedMs': watch.elapsedMilliseconds,
+            ...native.ledger,
+            ...allocator.ledger,
+          }),
+        );
+      } finally {
+        heartbeat.cancel();
+        socket.sink.close();
+        await subscription.cancel().timeout(deadline);
+      }
+    });
+  }
   for (final stalls in [0, 63]) {
     test('native write staging with $stalls stalls', () async {
       const mtu = 256;
@@ -108,56 +158,6 @@ void main() {
       socket.sink.close();
     }
   });
-  for (final scenario in ['success', 'partial', 'eintr', 'eagain']) {
-    test('$scenario sends exact bytes and closes once', () async {
-      final payload = Uint8List.fromList(List.generate(150, (i) => i));
-      if (scenario == 'partial') {
-        native.sendResults = List.generate(10, (_) => (7, 0));
-      }
-      if (scenario == 'eintr') native.sendResults = [(-1, L2capErrno.eintr)];
-      if (scenario == 'eagain') {
-        native.sendResults = [(-1, L2capErrno.eagain), (-1, L2capErrno.eagain)];
-      }
-      final socket = await channel().open().timeout(deadline);
-      final events = <BleL2CapSocketEvent>[];
-      final subscription = socket.stream.listen(events.add);
-      var ticks = 0;
-      final heartbeat = Timer.periodic(const Duration(milliseconds: 5), (_) {
-        ticks++;
-      });
-      final watch = Stopwatch()..start();
-      try {
-        socket.sink.add(payload);
-        await until(() => native.sent.length == payload.length);
-        expect(native.sent, orderedEquals(payload));
-        if (scenario == 'eagain') {
-          expect(ticks, greaterThan(1));
-          expect(native.recvCalls, greaterThan(0));
-        }
-        if (scenario == 'success') expect(native.sendCalls, 3);
-        socket.sink.close();
-        socket.sink.close();
-        await until(() => events.any((e) => e is BleL2CapSocketEventClosed));
-        expect(events.whereType<BleL2CapSocketEventOpened>(), isEmpty);
-        expect(native.closeCalls, 1);
-        balanced();
-        print(
-          jsonEncode({
-            'case': scenario,
-            'outcome': 'completed-and-cleaned',
-            'heartbeatTicks': ticks,
-            'elapsedMs': watch.elapsedMilliseconds,
-            ...native.ledger,
-            ...allocator.ledger,
-          }),
-        );
-      } finally {
-        heartbeat.cancel();
-        socket.sink.close();
-        await subscription.cancel().timeout(deadline);
-      }
-    });
-  }
   for (final error in [
     111,
     L2capErrno.einval,
