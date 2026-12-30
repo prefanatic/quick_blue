@@ -7,6 +7,9 @@
   `QuickBlueException`s. `disconnect()` for a device the engine no longer holds
   completes with a disconnected event and no longer throws `IllegalArgument`.
 
+- Route legacy value callbacks directly to matching device and characteristic
+  streams. Skip routing lookups when no scoped streams are registered.
+
 - Add a federated Web Bluetooth backend with a direct-gesture `requestDevice`
   chooser, authorized GATT discovery/read/write/notifications, bounded waits and
   stale-session fencing. Native scanning, bonding, MTU and L2CAP remain unsupported

@@ -35,8 +35,10 @@ class CharacteristicLifecycleCoordinator {
       StreamController<BluetoothCharacteristicValue>.broadcast();
   // Retained streams can become active alongside a newer getter's controller.
   // Track each controller so neither re-listening nor cancellation evicts peers.
+  // Legacy callbacks omit the service. Group matching services in insertion
+  // order so they can be dispatched without visiting unrelated routes.
   final _valueStreams =
-      <_CharacteristicValueKey, Set<StreamController<Uint8List>>>{};
+      <(String, String), Map<String, Set<StreamController<Uint8List>>>>{};
   final _activeNotifications = <_CharacteristicValueKey, _ActiveNotification>{};
   final _notificationLifecycles = <_CharacteristicValueKey, Future<void>>{};
 
@@ -48,12 +50,9 @@ class CharacteristicLifecycleCoordinator {
     String service,
     String characteristic,
   ) {
-    final key = _CharacteristicValueKey.fromParts(
-      deviceId,
-      service,
-      characteristic,
-    );
-    final existing = _valueStreams[key];
+    final route = (deviceId, bluetoothUuidKey(characteristic));
+    final serviceKey = bluetoothUuidKey(service);
+    final existing = _valueStreams[route]?[serviceKey];
     if (existing != null) {
       return existing.first.stream;
     }
@@ -61,19 +60,21 @@ class CharacteristicLifecycleCoordinator {
     late StreamController<Uint8List> controller;
     controller = StreamController<Uint8List>.broadcast(
       onListen: () {
-        (_valueStreams[key] ??= {}).add(controller);
+        final services = _valueStreams[route] ??= {};
+        (services[serviceKey] ??= {}).add(controller);
       },
       onCancel: () {
-        if (!controller.hasListener) {
-          final controllers = _valueStreams[key];
-          controllers?.remove(controller);
-          if (controllers != null && controllers.isEmpty) {
-            _valueStreams.remove(key);
-          }
-        }
+        if (controller.hasListener) return;
+        final services = _valueStreams[route];
+        if (services == null) return;
+        final controllers = services[serviceKey];
+        if (controllers == null) return;
+        controllers.remove(controller);
+        if (controllers.isEmpty) services.remove(serviceKey);
+        if (services.isEmpty) _valueStreams.remove(route);
       },
     );
-    _valueStreams[key] = {controller};
+    (_valueStreams[route] ??= {})[serviceKey] = {controller};
     return controller.stream;
   }
 
@@ -242,19 +243,25 @@ class CharacteristicLifecycleCoordinator {
       characteristicId: characteristicId,
       valueSize: value.length,
     );
-    final controllers =
-        _valueStreams[_CharacteristicValueKey.fromParts(
-          deviceId,
-          serviceId,
-          characteristicId,
-        )];
-    if (controllers != null) {
-      for (final controller in controllers) {
-        controller.add(value);
+    final services = _valueStreams.isEmpty
+        ? null
+        : _valueStreams[(deviceId, bluetoothUuidKey(characteristicId))];
+    if (services != null) {
+      final controllers = services[bluetoothUuidKey(serviceId)];
+      if (controllers != null) {
+        for (final controller in controllers) {
+          controller.add(value);
+        }
       }
-    }
-    if (serviceId.isEmpty) {
-      _dispatchLegacyValue(deviceId, characteristicId, value);
+      if (serviceId.isEmpty) {
+        // The exact empty-service route was already notified above.
+        for (final entry in services.entries) {
+          if (entry.key.isEmpty) continue;
+          for (final controller in entry.value) {
+            controller.add(value);
+          }
+        }
+      }
     }
 
     if (_valueController.hasListener) {
@@ -266,24 +273,6 @@ class CharacteristicLifecycleCoordinator {
           value: value,
         ),
       );
-    }
-  }
-
-  void _dispatchLegacyValue(
-    String deviceId,
-    String characteristicId,
-    Uint8List value,
-  ) {
-    final characteristic = bluetoothUuidKey(characteristicId);
-    for (final entry in _valueStreams.entries) {
-      final key = entry.key;
-      if (key.service.isNotEmpty &&
-          key.deviceId == deviceId &&
-          key.characteristic == characteristic) {
-        for (final controller in entry.value) {
-          controller.add(value);
-        }
-      }
     }
   }
 }
