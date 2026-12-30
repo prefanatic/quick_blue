@@ -29,8 +29,18 @@ final value = await characteristic.read();
 ```
 
 Omit `service` only when the UUID identifies one characteristic across the snapshot.
-Missing or duplicate UUIDs produce `notFound` or `ambiguous`, not an arbitrary pick.
+Missing or duplicate UUIDs produce `notFound` or `ambiguous`. If multiple
+instances have the same service and characteristic UUIDs, specifying the
+service still leaves the result ambiguous.
 `hasCharacteristic(uuid, service: ...)` is available for presence checks.
+
+A native discovery failure rejects callers waiting for the snapshot, even if
+some services have already arrived. A retry starts a fresh discovery.
+
+When implementing a backend that can receive notifications during reads,
+override `readCharacteristicValue` to return the native reply directly. The
+legacy event-based fallback cannot distinguish the read reply from another
+value for the same characteristic.
 
 ## Snapshot-bound submissions
 
@@ -78,7 +88,14 @@ final notifications = characteristic.notifications().listen(
 await notifications.cancel();
 ```
 
-Concurrent listeners share native setup; the final listener requests its release.
+Concurrent listeners share native setup. The final listener requests its release.
+A reported disconnect ends the device's notification streams. After reconnecting,
+subscribe again. A late setup completion or cancellation from the old connection
+cannot acquire or disable the new subscription's claim in Dart.[^settlement]
+A late security failure from a retired notification setup cannot initiate
+pairing on a new connection. This does not cancel pairing already submitted
+to the operating system.
+
 Linux tracks native claims independently of replaceable property watches and
 discovery caches. Same-UUID rediscovery can resolve a different native endpoint:
 successful setup records that acquisition and attempts to retire obsolete targets.
@@ -105,7 +122,7 @@ acquired claim to release. A conflicting notification/indication mode also
 terminates only the rejected stream and leaves the active owner's claim intact.
 [^routing][^settlement]
 
-If you cancel while setup is pending, cancellation waits for setup to settle.
+While connected, cancelling a subscription during setup waits for setup to settle.
 A late success releases that subscription's acquired claim exactly once; a late
 failure releases no claim. Concurrent same-mode listeners still share setup,
 and only the final owner disables updates. This does not abort native setup or
@@ -116,7 +133,8 @@ Bluetooth readiness or native/hardware notification delivery.[^routing][^settlem
 ## Raw value streams are reusable
 
 `characteristic.valueStream` is a broadcast stream for raw value updates. Retain
-the returned stream if convenient: after cancelling its final subscription, you
+the returned stream if convenient. Dart registers a route only while there
+are listeners. After cancelling its final subscription, you
 can listen to that same stream again and receive newly arriving matching values.
 Cancellation removes that listener's Dart routing interest, not the stream's
 ability to be reused.[^routing]
@@ -211,7 +229,10 @@ and cleanup. These tests do not prove hardware delivery or OTA completion.
 On `device.gattServiceChangedStream`, replace your snapshot by rediscovering the
 complete database. Old snapshots have `isValid == false`; resolving from them
 throws `invalidState`. A change during discovery cancels that discovery with
-`cancelled` so the caller can retry.[^source3]
+`cancelled` so the caller can retry.[^source3] On the same connection,
+a retry waits for the previous host call to settle before listening for
+new results. A disconnect releases that wait and cancels the queued retry.
+A caller deadline by itself cannot abort the host call.
 
 Darwin identifies invalidated services; other supported implementations can emit
 an empty list meaning the database changed, not that nothing changed. Serialize

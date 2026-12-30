@@ -25,16 +25,16 @@ class ScanLifecycleCoordinator {
 
   _ScanConfiguration? _activeConfiguration;
   var _activeListeners = 0;
-  var _started = false;
   Future<void> _lifecycle = Future<void>.value();
 
   Stream<BlueScanResult> results({
     ScanFilter scanFilter = ScanFilter.empty,
     ScanOptions scanOptions = ScanOptions.defaults,
   }) async* {
+    // Snapshot both models using their own deep-copy rules.
     final configuration = _ScanConfiguration(
-      scanFilter: _copyScanFilter(scanFilter),
-      scanOptions: _copyScanOptions(scanOptions),
+      scanFilter: scanFilter.copy(),
+      scanOptions: scanOptions.copy(),
     );
     final observation = QuickBlueInstrumentation.startOperation(
       QuickBlueOperationKind.scan,
@@ -112,21 +112,13 @@ class ScanLifecycleCoordinator {
 
   Future<void> _acquire(_ScanConfiguration configuration) {
     return _queue(() async {
-      final activeConfiguration = _activeConfiguration;
       if (_activeListeners == 0) {
+        await startScan(
+          scanFilter: configuration.scanFilter,
+          scanOptions: configuration.scanOptions,
+        );
         _activeConfiguration = configuration;
-        try {
-          await startScan(
-            scanFilter: configuration.scanFilter,
-            scanOptions: configuration.scanOptions,
-          );
-          _started = true;
-        } catch (_) {
-          _activeConfiguration = null;
-          rethrow;
-        }
-      } else if (activeConfiguration == null ||
-          activeConfiguration != configuration) {
+      } else if (_activeConfiguration != configuration) {
         throw QuickBlueException(
           code: QuickBlueErrorCode.invalidState,
           operation: 'scanResults',
@@ -142,18 +134,9 @@ class ScanLifecycleCoordinator {
 
   Future<void> _release() {
     return _queue(() async {
-      if (_activeListeners == 0) {
-        return;
-      }
-
       _activeListeners--;
-      if (_activeListeners != 0) {
-        return;
-      }
-
-      _activeConfiguration = null;
-      if (_started) {
-        _started = false;
+      if (_activeListeners == 0) {
+        _activeConfiguration = null;
         await stopScan();
       }
     });
@@ -164,13 +147,6 @@ class ScanLifecycleCoordinator {
     _lifecycle = next.catchError((Object _) {});
     return next;
   }
-
-  /// The model types own the deep-copy rules, so a field added to a model
-  /// cannot be silently dropped from managed scans (the hand-enumerated copy
-  /// this replaces had exactly that hazard).
-  ScanFilter _copyScanFilter(ScanFilter scanFilter) => scanFilter.copy();
-
-  ScanOptions _copyScanOptions(ScanOptions scanOptions) => scanOptions.copy();
 }
 
 class _ScanConfiguration {
