@@ -8,6 +8,7 @@ class _ScanPane extends StatelessWidget {
     required this.scanning,
     required this.scanRemaining,
     required this.devices,
+    required this.deviceRow,
     required this.selectedDeviceId,
     required this.serviceFilterController,
     required this.androidReportDelayMillisController,
@@ -55,6 +56,7 @@ class _ScanPane extends StatelessWidget {
   final bool scanning;
   final Duration scanRemaining;
   final List<BlueScanResult> devices;
+  final ValueListenable<BlueScanResult> Function(BlueScanResult) deviceRow;
   final String? selectedDeviceId;
   final TextEditingController serviceFilterController;
   final TextEditingController androidReportDelayMillisController;
@@ -232,12 +234,15 @@ class _ScanPane extends StatelessWidget {
             prototypeItem: _DeviceResultTile.prototype(),
             itemCount: devices.length,
             itemBuilder: (context, index) {
-              final result = devices[index];
-              return _DeviceResultTile(
-                key: ValueKey(result.deviceId),
-                result: result,
-                selected: result.deviceId == selectedDeviceId,
-                onTap: () => onSelectDevice(result.deviceId),
+              final snapshot = devices[index];
+              return ValueListenableBuilder<BlueScanResult>(
+                key: ValueKey(snapshot.deviceId),
+                valueListenable: deviceRow(snapshot),
+                builder: (context, result, _) => _DeviceResultTile(
+                  result: result,
+                  selected: result.deviceId == selectedDeviceId,
+                  onTap: () => onSelectDevice(result.deviceId),
+                ),
               );
             },
           ),

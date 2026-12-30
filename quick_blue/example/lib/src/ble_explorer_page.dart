@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:quick_blue/quick_blue.dart';
 
@@ -212,6 +213,7 @@ class _BleExplorerPageState extends State<BleExplorerPage> {
       scanning: _controller.scanning,
       scanRemaining: _controller.scanRemaining,
       devices: _controller.discoveredDevices,
+      deviceRow: _controller.deviceRow,
       selectedDeviceId: _controller.selectedDeviceId,
       serviceFilterController: _controller.serviceFilterController,
       androidReportDelayMillisController:
