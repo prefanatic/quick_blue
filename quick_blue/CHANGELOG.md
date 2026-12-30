@@ -1,15 +1,20 @@
 ## Unreleased
 
-- Reduce native buffer allocation when Linux L2CAP writes span multiple packets.
-
+- Drain Android L2CAP writes on local close with a 15-second deadline.
+  Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
+- On Android, surface discovery failures, retire stalled GATT queues and isolate
+  detached clients. Restore notification state on failure, handle batched scans
+  and missing adapters, expand short companion UUIDs, and fix connection,
+  security, MTU and L2CAP stream lifetimes.
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 
+- Reduce native buffer allocation when Linux L2CAP writes span multiple packets.
 - Disable pub.dev publishing for all seven packages. Install from Git using
   the same revision for each package.
 
