@@ -2,10 +2,10 @@
 
 - Map BlueZ authorization failures into cross-platform security recovery.
 - Apply service-data UUID and payload-prefix filters to scan results.
-- Drain Linux L2CAP receive bursts across bounded event-loop turns without
-  waiting a full poll interval after every 64 reads.
 - Share BlueZ connections across Flutter engines using serialized per-engine
   D-Bus memberships, and disconnect physically only after the final client.
+- Drain Linux L2CAP receive bursts across bounded event-loop turns without
+  waiting a full poll interval after every 64 reads.
 
 ## 0.5.0 - 2026-07-10
 
