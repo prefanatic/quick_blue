@@ -387,16 +387,38 @@ abstract class QuickBluePlatform extends PlatformInterface {
   final StreamController<BluetoothConnectionStateChange>
   _connectionStateController =
       StreamController<BluetoothConnectionStateChange>.broadcast();
+  late final _allConnectionEvents = _connectionStateController.stream;
+  final _operationEvents =
+      <String, StreamController<BluetoothConnectionStateChange>>{};
+
+  // Both coordinators listen immediately. A managed connection and its
+  // one-shot operation can share the same device route until both cancel.
+  Stream<BluetoothConnectionStateChange> _connectionEventsFor(String deviceId) {
+    final source = connectionStateStream;
+    if (!identical(source, _allConnectionEvents)) {
+      // Respect platforms that provide their own event stream.
+      return source.where((event) => event.deviceId == deviceId);
+    }
+    return _operationEvents
+        .putIfAbsent(
+          deviceId,
+          () => StreamController<BluetoothConnectionStateChange>.broadcast(
+            onCancel: () => _operationEvents.remove(deviceId),
+          ),
+        )
+        .stream;
+  }
+
   late final _connectionLifecycleCoordinator = ConnectionLifecycleCoordinator(
     connect: connect,
     disconnect: disconnect,
-    connectionStateStream: () => connectionStateStream,
+    connectionStateStream: _connectionEventsFor,
   );
   late final _managedConnectionLifecycleCoordinator =
       ManagedConnectionLifecycleCoordinator(
         connect: _connectWithSecurityRecovery,
         disconnect: _disconnectConnection,
-        connectionStateStream: () => connectionStateStream,
+        connectionStateStream: _connectionEventsFor,
       );
   final _securityRecoveryOperations =
       <String, Future<QuickBlueSecurityRecoveryResult>>{};
@@ -478,7 +500,7 @@ abstract class QuickBluePlatform extends PlatformInterface {
 
   /// Connection state changes for all devices.
   Stream<BluetoothConnectionStateChange> get connectionStateStream {
-    return _connectionStateController.stream;
+    return _allConnectionEvents;
   }
 
   /// Connects to [deviceId] and waits for the connected state event.
@@ -860,14 +882,14 @@ abstract class QuickBluePlatform extends PlatformInterface {
       _connectedDevices.add(deviceId);
       _localDisconnectRequests.remove(deviceId);
     }
-    _connectionStateController.add(
-      BluetoothConnectionStateChange(
-        deviceId: deviceId,
-        state: state,
-        status: status,
-        error: error,
-      ),
+    final event = BluetoothConnectionStateChange(
+      deviceId: deviceId,
+      state: state,
+      status: status,
+      error: error,
     );
+    _connectionStateController.add(event);
+    _operationEvents[deviceId]?.add(event);
     _onConnectionChanged?.call(deviceId, state, status);
   }
 

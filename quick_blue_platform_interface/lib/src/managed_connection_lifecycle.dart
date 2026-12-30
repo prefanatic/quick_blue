@@ -16,7 +16,8 @@ class ManagedConnectionLifecycleCoordinator {
 
   final Future<void> Function(String deviceId) connect;
   final Future<void> Function(String deviceId) disconnect;
-  final Stream<BluetoothConnectionStateChange> Function() connectionStateStream;
+  final Stream<BluetoothConnectionStateChange> Function(String deviceId)
+  connectionStateStream;
 
   final _activeConnections = <String, _ManagedConnection>{};
 
@@ -83,7 +84,8 @@ class _ManagedConnection {
   final BluetoothReconnectionPolicy policy;
   final Future<void> Function(String deviceId) connect;
   final Future<void> Function(String deviceId) disconnect;
-  final Stream<BluetoothConnectionStateChange> Function() connectionStateStream;
+  final Stream<BluetoothConnectionStateChange> Function(String deviceId)
+  connectionStateStream;
   final MultiStreamController<BluetoothConnectionStateChange> controller;
   final void Function() onFinished;
 
@@ -100,16 +102,14 @@ class _ManagedConnection {
   StackTrace? _stopStackTrace;
 
   void start() {
-    _eventSubscription = connectionStateStream()
-        .where((event) => event.deviceId == deviceId)
-        .listen(
-          _handleConnectionState,
-          onError: (Object error, StackTrace stackTrace) {
-            if (!controller.isClosed) {
-              controller.addErrorSync(error, stackTrace);
-            }
-          },
-        );
+    _eventSubscription = connectionStateStream(deviceId).listen(
+      _handleConnectionState,
+      onError: (Object error, StackTrace stackTrace) {
+        if (!controller.isClosed) {
+          controller.addErrorSync(error, stackTrace);
+        }
+      },
+    );
 
     _reporting = _run().then<void>(
       (_) {

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Route connection events to waiting operations by device.
+
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
 - Close notification streams on disconnect, release unused value routes and

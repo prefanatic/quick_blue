@@ -39,7 +39,8 @@ class ConnectionLifecycleCoordinator {
 
   final Future<void> Function(String deviceId) connect;
   final Future<void> Function(String deviceId) disconnect;
-  final Stream<BluetoothConnectionStateChange> Function() connectionStateStream;
+  final Stream<BluetoothConnectionStateChange> Function(String deviceId)
+  connectionStateStream;
 
   final _activeOperations = <String, _ConnectionOperation>{};
   final _requestGenerations = <String, int>{};
@@ -182,10 +183,9 @@ class ConnectionLifecycleCoordinator {
     final cancellation = connectionOperation.cancellation;
 
     final stateCompleter = Completer<BluetoothConnectionStateChange>();
-    final stateSubscription = connectionStateStream()
+    final stateSubscription = connectionStateStream(deviceId)
         .where(
           (event) =>
-              event.deviceId == deviceId &&
               (event.status == BleStatus.failure || event.state == targetState),
         )
         .listen((state) {
