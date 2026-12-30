@@ -11,6 +11,8 @@
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
+- Refresh the BLE explorer when the GATT database changes. Ignore late results
+  after switching devices, disconnecting or restarting notifications.
 
 - Disable pub.dev publishing for all seven packages. Install from Git using
   the same revision for each package.
