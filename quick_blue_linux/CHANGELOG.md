@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Match connected Linux devices without formatting every service UUID.
+
 - Map BlueZ authorization failures into cross-platform security recovery.
 - Apply service-data UUID and payload-prefix filters to scan results.
 - Share BlueZ connections across Flutter engines using serialized per-engine
