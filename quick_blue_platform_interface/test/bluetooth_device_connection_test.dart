@@ -6,6 +6,29 @@ import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart
 import 'test_support/fake_quick_blue_platform.dart';
 
 void main() {
+  test(
+    'synchronous recovery failure releases the shared attempt for retry',
+    () async {
+      final platform = _SyncFailurePlatform();
+      addTearDown(platform.dispose);
+      const error = QuickBlueSecurityException(
+        reason: QuickBlueSecurityErrorReason.insufficientAuthentication,
+        nativeDomain: 'test',
+        nativeCode: 5,
+        operation: 'readValue',
+        message: 'Authentication required',
+      );
+      final first = platform.recoverSecurity('device-a', error);
+      expect(platform.recoverSecurity('device-a', error), same(first));
+      await expectLater(first, throwsA(same(platform.failure)));
+      expect(
+        await platform.recoverSecurity('device-a', error),
+        QuickBlueSecurityRecoveryResult.recovered,
+      );
+      expect(platform.attempts, 2);
+    },
+  );
+
   test('BluetoothDevice delegates commands to platform', () async {
     final platform = FakeQuickBluePlatform();
     addTearDown(platform.dispose);
@@ -148,8 +171,6 @@ void main() {
       BleStatus.success,
     );
     await connectCompletedFuture;
-
-    expect(connectCompleted, isTrue);
   });
 
   test('BluetoothDevice.connect completes with an error on failure', () async {
@@ -331,8 +352,6 @@ void main() {
       BleStatus.success,
     );
     await disconnectCompletedFuture;
-
-    expect(disconnectCompleted, isTrue);
   });
 
   test(
@@ -550,7 +569,6 @@ void main() {
         BleStatus.success,
       );
       await reconnect;
-      expect(reconnectCompleted, isTrue);
     },
   );
 
@@ -682,30 +700,60 @@ void main() {
     expect(platform.calls, <String>['connect device-a']);
   });
 
-  test('cancelling managed connection interrupts reconnect delay', () async {
-    final platform = FakeQuickBluePlatform();
-    addTearDown(platform.dispose);
-    final subscription = platform
-        .device('device-a')
-        .maintainConnection(
-          policy: BluetoothReconnectionPolicy(
-            initialDelay: const Duration(hours: 1),
-            maxDelay: const Duration(hours: 1),
+  for (final explicit in [true, false]) {
+    test(
+      'managed retry releases its timer on explicit disconnect: $explicit',
+      () async {
+        const delay = Duration(hours: 1);
+        final timers = <Timer>[];
+        final platform = FakeQuickBluePlatform();
+        addTearDown(platform.dispose);
+        addTearDown(() {
+          for (final timer in timers) {
+            timer.cancel();
+          }
+        });
+        final device = platform.device('device-a');
+        await runZoned(
+          () async {
+            final subscription = device
+                .maintainConnection(
+                  policy: BluetoothReconnectionPolicy(
+                    initialDelay: delay,
+                    maxDelay: delay,
+                  ),
+                )
+                .listen((_) {});
+            await pumpEventQueue();
+            platform.onConnectionChanged!(
+              'device-a',
+              BlueConnectionState.disconnected,
+              BleStatus.success,
+            );
+            await pumpEventQueue();
+            expect(timers.single.isActive, isTrue);
+            if (explicit) {
+              await device.disconnect();
+              expect(timers.single.isActive, isFalse);
+            }
+            await subscription.cancel().timeout(const Duration(seconds: 1));
+            expect(timers.single.isActive, isFalse);
+            expect(platform.calls, [
+              'connect device-a',
+              if (explicit) 'disconnect device-a',
+            ]);
+          },
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) {
+              final timer = parent.createTimer(zone, duration, callback);
+              if (duration == delay) timers.add(timer);
+              return timer;
+            },
           ),
-        )
-        .listen((_) {});
-
-    await pumpEventQueue();
-    platform.onConnectionChanged!(
-      'device-a',
-      BlueConnectionState.disconnected,
-      BleStatus.success,
+        );
+      },
     );
-    await pumpEventQueue();
-
-    await subscription.cancel().timeout(const Duration(seconds: 1));
-    expect(platform.calls, <String>['connect device-a']);
-  });
+  }
 
   test('cancelling managed connection supersedes a pending connect', () async {
     final platform = FakeQuickBluePlatform(connectsImmediately: false);
@@ -852,4 +900,18 @@ void main() {
       ]);
     },
   );
+}
+
+class _SyncFailurePlatform extends FakeQuickBluePlatform {
+  final failure = StateError('recovery failed synchronously');
+  int attempts = 0;
+
+  @override
+  Future<QuickBlueSecurityRecoveryResult> performSecurityRecovery(
+    String deviceId,
+    QuickBlueSecurityException error,
+  ) {
+    if (++attempts == 1) throw failure;
+    return Future.value(QuickBlueSecurityRecoveryResult.recovered);
+  }
 }
