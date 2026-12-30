@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart';
 
 import 'src/quick_blue_exception.dart';
+import 'src/scan_filter.dart';
 
 const _stringListEquality = ListEquality<String>();
 const _deepEquality = DeepCollectionEquality();
@@ -339,7 +340,7 @@ class ScanFilter {
   /// service data advertised for that UUID. Multiple entries use OR semantics.
   Map<String, Uint8List>? get serviceData {
     final data = _serviceData;
-    return data == null ? null : _copyServiceDataFilter(data);
+    return data == null ? null : ServiceDataSnapshot(data);
   }
 
   /// Manufacturer data keyed by company identifier.

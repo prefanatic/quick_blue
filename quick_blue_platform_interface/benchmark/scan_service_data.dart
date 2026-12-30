@@ -1,14 +1,15 @@
 // From the workspace root after flutter pub get, compile with:
 // dart compile exe quick_blue_platform_interface/benchmark/scan_service_data.dart -o /tmp/scan
-// Run /tmp/scan on each revision with this same file. The first run per
-// size warms up. The five sorted durations include scan setup and teardown
+// Run /tmp/scan 1 and /tmp/scan 128 separately for fresh processes. Each first
+// measurement excludes process startup. The five sorted durations after
+// warm-up include scan setup and teardown
 // but exclude event construction, platform translation and radio I/O.
 import 'dart:typed_data';
 
 import 'package:quick_blue_platform_interface/models.dart';
 import 'package:quick_blue_platform_interface/src/scan_lifecycle.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   const match = '00001800-0000-1000-8000-00805f9b34fb';
   const miss = '0000ffff-0000-1000-8000-00805f9b34fb';
   final events = List.generate(
@@ -25,7 +26,10 @@ Future<void> main() async {
     stopScan: () async {},
     scanResultStream: () => Stream.fromIterable(events),
   );
-  for (final n in [0, 1, 16, 64, 128]) {
+  final sizes = arguments.isEmpty
+      ? [0, 1, 16, 64, 128]
+      : arguments.map(int.parse);
+  for (final n in sizes) {
     final filter = ScanFilter(
       serviceData: {
         for (var i = 0; i < n; i++)
@@ -38,7 +42,11 @@ Future<void> main() async {
       final count = await coordinator.results(scanFilter: filter).length;
       sw.stop();
       if (count != (n == 0 ? 10000 : 2500)) throw StateError('count $count');
-      if (i > 0) times.add(sw.elapsedMicroseconds);
+      if (i == 0) {
+        print('filters=$n first_us=${sw.elapsedMicroseconds}');
+      } else {
+        times.add(sw.elapsedMicroseconds);
+      }
     }
     times.sort();
     print('filters=$n us=$times');

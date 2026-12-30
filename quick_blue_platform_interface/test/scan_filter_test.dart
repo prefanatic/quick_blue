@@ -46,7 +46,7 @@ void main() {
   });
 
   test(
-    'compiled filters preserve aliases, exact keys and prefix semantics',
+    'filter snapshots preserve aliases, exact keys and prefix semantics',
     () {
       // The bare string is exact-only. With an extra pair of braces
       // it instead normalizes to the same 32-character string.
@@ -58,8 +58,16 @@ void main() {
         '180f': Uint8List(0),
         'invalid': Uint8List(0),
       };
-      for (final data in [null, <String, Uint8List>{}, aliases]) {
-        final matches = compileServiceDataFilter(ScanFilter(serviceData: data));
+      for (final data in [
+        null,
+        <String, Uint8List>{},
+        {
+          '180a': Uint8List.fromList([1, 2]),
+        },
+        {malformed: Uint8List(0)},
+        aliases,
+      ]) {
+        final snapshot = ScanFilter(serviceData: data).serviceData;
         for (final uuid in [
           '180a',
           '{0000180A-0000-1000-8000-00805F9B34FB}',
@@ -80,14 +88,8 @@ void main() {
               'ffff': Uint8List(0),
               uuid: Uint8List.fromList(bytes),
             };
-            final result = BlueScanResult(
-              name: '',
-              deviceId: 'test',
-              rssi: -60,
-              serviceData: advertised,
-            );
             expect(
-              matches(result),
+              matchesServiceDataFilter(snapshot, advertised),
               matchesServiceDataFilter(data, advertised),
               reason: '$uuid $bytes',
             );
@@ -96,6 +98,36 @@ void main() {
       }
     },
   );
+
+  test('index retains prefix bytes only within its own fixed-key snapshot', () {
+    final original = <String, Uint8List>{
+      '180a': Uint8List.fromList([1]),
+      '180f': Uint8List.fromList([2]),
+    };
+    final filter = ScanFilter(serviceData: original);
+    final snapshot = filter.serviceData!;
+    final advertised = {
+      '180a': Uint8List.fromList([1]),
+    };
+    expect(matchesServiceDataFilter(snapshot, advertised), isTrue);
+
+    expect(
+      () => snapshot.update('180a', (_) => Uint8List(0)),
+      throwsUnsupportedError,
+    );
+    expect(() => snapshot.remove('180a'), throwsUnsupportedError);
+    expect(
+      () => snapshot.cast<String, Uint8List>().clear(),
+      throwsUnsupportedError,
+    );
+    snapshot.entries.first.value[0] = 3;
+    expect(matchesServiceDataFilter(snapshot, advertised), isFalse);
+    expect(matchesServiceDataFilter(filter.serviceData, advertised), isTrue);
+
+    expect(matchesServiceDataFilter(original, advertised), isTrue);
+    original.remove('180a');
+    expect(matchesServiceDataFilter(original, advertised), isFalse);
+  });
 
   group('matchesServiceDataFilter', () {
     test('accepts all advertisements when no filter is configured', () {

@@ -20,10 +20,10 @@ class QuickBlueDarwin extends QuickBluePlatform {
       .scanResults()
       .map(_scanResultFromPlatformResult)
       .where(_matchesActiveServiceDataFilter);
-  bool Function(BlueScanResult)? _serviceDataMatches;
+  Map<String, Uint8List>? _activeScanServiceData;
 
   bool _matchesActiveServiceDataFilter(BlueScanResult result) {
-    return _serviceDataMatches?.call(result) ?? true;
+    return matchesServiceDataFilter(_activeScanServiceData, result.serviceData);
   }
 
   final Stream<messages.PlatformL2CapSocketEvent> _l2CapEventStream = messages
@@ -344,7 +344,7 @@ class QuickBlueDarwin extends QuickBluePlatform {
     ScanOptions scanOptions = ScanOptions.defaults,
   }) async {
     _ensureInitialized();
-    _serviceDataMatches = compileServiceDataFilter(scanFilter);
+    _activeScanServiceData = scanFilter.serviceData;
 
     final serviceUuids = scanFilter.serviceUuids.isEmpty
         ? null
@@ -361,7 +361,7 @@ class QuickBlueDarwin extends QuickBluePlatform {
         options: scanOptions.toPlatformDarwinScanOptions(),
       );
     } catch (_) {
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
       rethrow;
     }
   }
@@ -373,7 +373,7 @@ class QuickBlueDarwin extends QuickBluePlatform {
     try {
       await _api.stopScan();
     } finally {
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
     }
   }
 

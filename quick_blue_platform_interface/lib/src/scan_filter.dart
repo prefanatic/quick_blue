@@ -1,37 +1,56 @@
+import 'dart:collection';
 import 'dart:typed_data';
 
-import '../models.dart';
 import 'bluetooth_uuid.dart';
 
-/// Builds a reusable service-data predicate for a scan.
+/// A defensive filter copy with fixed keys and mutable prefix bytes.
 ///
-/// Takes one defensive snapshot of the filter prefixes. Equivalent UUID
-/// spellings can specify different prefixes, any of which may match.
-bool Function(BlueScanResult) compileServiceDataFilter(ScanFilter filter) {
-  final data = filter.serviceData;
-  if (data == null || data.isEmpty) return (_) => true;
+/// Only this map can safely reuse a UUID index. The index holds the same
+/// prefix buffers as the map so edits to a returned copy remain visible.
+final class ServiceDataSnapshot extends UnmodifiableMapView<String, Uint8List> {
+  ServiceDataSnapshot(Map<String, Uint8List> data)
+    : super(
+        data.map((uuid, bytes) => MapEntry(uuid, Uint8List.fromList(bytes))),
+      );
 
-  // Keep exact-only keys distinct from canonical UUIDs, and never cache
-  // arbitrary UUIDs from incoming advertisements across scans.
-  (bool, String) key(String uuid) {
+  late final _single = (_key(keys.single), values.single);
+  late final _prefixes = _index();
+
+  Map<(bool, String), List<Uint8List>> _index() {
+    final prefixes = <(bool, String), List<Uint8List>>{};
+    for (final entry in entries) {
+      (prefixes[_key(entry.key)] ??= []).add(entry.value);
+    }
+    return prefixes;
+  }
+
+  // Keep exact-only keys distinct from canonical UUIDs. Never cache UUIDs
+  // from incoming advertisements.
+  (bool, String) _key(String uuid) {
     final canonical = canonicalBluetoothUuid(uuid);
     return (canonical != null, canonical ?? uuid);
   }
 
-  final prefixes = <(bool, String), List<Uint8List>>{};
-  for (final entry in data.entries) {
-    (prefixes[key(entry.key)] ??= []).add(entry.value);
-  }
-  return (result) {
-    for (final entry in result.serviceData.entries) {
-      final candidates = prefixes[key(entry.key)];
+  bool _matches(Map<String, Uint8List> advertised) {
+    // The common one-UUID case needs no index allocation or hash lookup.
+    if (length == 1) {
+      final (key, prefix) = _single;
+      for (final entry in advertised.entries) {
+        if (_key(entry.key) == key && _startsWithBytes(entry.value, prefix)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (final entry in advertised.entries) {
+      final candidates = _prefixes[_key(entry.key)];
       if (candidates == null) continue;
       for (final prefix in candidates) {
         if (_startsWithBytes(entry.value, prefix)) return true;
       }
     }
     return false;
-  };
+  }
 }
 
 /// Returns whether advertised service data matches a scan filter.
@@ -44,6 +63,10 @@ bool matchesServiceDataFilter(
 ) {
   if (filter == null || filter.isEmpty) {
     return true;
+  }
+
+  if (filter is ServiceDataSnapshot) {
+    return filter._matches(advertisedServiceData);
   }
 
   return filter.entries.any(

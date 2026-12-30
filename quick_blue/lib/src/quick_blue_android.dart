@@ -49,10 +49,10 @@ class QuickBlueAndroid extends QuickBluePlatform {
     }
   }
 
-  bool Function(BlueScanResult)? _serviceDataMatches;
+  Map<String, Uint8List>? _activeScanServiceData;
 
   bool _matchesActiveServiceDataFilter(BlueScanResult result) {
-    return _serviceDataMatches?.call(result) ?? true;
+    return matchesServiceDataFilter(_activeScanServiceData, result.serviceData);
   }
 
   static void registerWith() {
@@ -335,7 +335,7 @@ class QuickBlueAndroid extends QuickBluePlatform {
     ScanOptions scanOptions = ScanOptions.defaults,
   }) async {
     _ensureInitialized();
-    _serviceDataMatches = compileServiceDataFilter(scanFilter);
+    _activeScanServiceData = scanFilter.serviceData;
 
     try {
       await _api.startScan(
@@ -346,7 +346,7 @@ class QuickBlueAndroid extends QuickBluePlatform {
         options: scanOptions.toPlatformAndroidScanOptions(),
       );
     } catch (_) {
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
       rethrow;
     }
   }
@@ -358,7 +358,7 @@ class QuickBlueAndroid extends QuickBluePlatform {
     try {
       await _api.stopScan();
     } finally {
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
     }
   }
 

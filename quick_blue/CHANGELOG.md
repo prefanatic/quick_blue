@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Index service-data filters once per scan in the managed and platform scan paths.
+- Reuse service-data filter snapshots across scan results.
 
 - Classify Android GATT failures on a lost link. A read, write or notification
   update that fails after, or within one second before, the disconnect event

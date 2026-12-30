@@ -41,7 +41,7 @@ class LinuxScanSession {
     'UUIDs',
   };
   Set<String> _activeScanServiceUuids = const <String>{};
-  bool Function(BlueScanResult)? _serviceDataMatches;
+  Map<String, Uint8List>? _activeScanServiceData;
   Map<int, Uint8List>? _activeScanManufacturerData;
   int? _activeScanRssi;
   LinuxScanOptions _activeScanOptions = const LinuxScanOptions();
@@ -69,7 +69,7 @@ class LinuxScanSession {
     _activeScanServiceUuids = scanFilter.serviceUuids
         .map(canonicalizeUuid)
         .toSet();
-    _serviceDataMatches = compileServiceDataFilter(scanFilter);
+    _activeScanServiceData = scanFilter.serviceData;
     _activeScanManufacturerData = scanFilter.manufacturerData;
     _activeScanRssi = scanFilter.rssi ?? scanOptions.linux.rssi;
     _activeScanOptions = scanOptions.linux;
@@ -84,7 +84,7 @@ class LinuxScanSession {
     if (adapter == null) {
       await _clearScanDevicePropertySubscriptions();
       _activeScanServiceUuids = const <String>{};
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
       _activeScanManufacturerData = null;
       _activeScanRssi = null;
       _activeScanOptions = const LinuxScanOptions();
@@ -95,7 +95,7 @@ class LinuxScanSession {
     } finally {
       await _clearScanDevicePropertySubscriptions();
       _activeScanServiceUuids = const <String>{};
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
       _activeScanManufacturerData = null;
       _activeScanRssi = null;
       _activeScanOptions = const LinuxScanOptions();
@@ -161,7 +161,7 @@ class LinuxScanSession {
         (uuid, value) => MapEntry(formatUuid(uuid), Uint8List.fromList(value)),
       ),
     );
-    if (_serviceDataMatches?.call(result) == false) {
+    if (!matchesServiceDataFilter(_activeScanServiceData, result.serviceData)) {
       return;
     }
     _scanResultController.add(result);

@@ -16,10 +16,10 @@ class QuickBlueWindows extends QuickBluePlatform {
       .receiveBroadcastStream({'name': 'scanResult'})
       .map(_scanResultFromEvent)
       .where(_matchesActiveServiceDataFilter);
-  bool Function(BlueScanResult)? _serviceDataMatches;
+  Map<String, Uint8List>? _activeScanServiceData;
 
   bool _matchesActiveServiceDataFilter(BlueScanResult result) {
-    return _serviceDataMatches?.call(result) ?? true;
+    return matchesServiceDataFilter(_activeScanServiceData, result.serviceData);
   }
 
   static void registerWith() {
@@ -196,7 +196,7 @@ class QuickBlueWindows extends QuickBluePlatform {
     ScanOptions scanOptions = ScanOptions.defaults,
   }) async {
     _ensureInitialized();
-    _serviceDataMatches = compileServiceDataFilter(scanFilter);
+    _activeScanServiceData = scanFilter.serviceData;
     try {
       await _api.startScan(
         serviceUuids: scanFilter.serviceUuids,
@@ -207,7 +207,7 @@ class QuickBlueWindows extends QuickBluePlatform {
         ),
       );
     } catch (_) {
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
       rethrow;
     }
   }
@@ -218,7 +218,7 @@ class QuickBlueWindows extends QuickBluePlatform {
     try {
       await _api.stopScan();
     } finally {
-      _serviceDataMatches = null;
+      _activeScanServiceData = null;
     }
   }
 

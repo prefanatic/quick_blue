@@ -42,11 +42,12 @@ Service-data values match payload prefixes; an empty value matches any data for
 that UUID. Multiple service-data entries use OR semantics. Service-data filtering
 is distinct from filtering the advertised service UUID list.
 
-Managed scans and Android, Darwin, Linux and Windows scan implementations
-index service-data prefixes by UUID once per filter configuration. Equivalent
-UUID spellings can supply different prefixes. Any one of them can match.
-Platform implementers can reuse `compileServiceDataFilter(scanFilter)` as a
-predicate over `BlueScanResult` events for the lifetime of a scan.[^matcher]
+Managed scans retain a defensive copy of the service-data filter for each
+subscription. The shared matcher indexes multi-entry copies by UUID on
+first use. Equivalent UUID spellings can supply different prefixes. Any one
+of them can match. Implementers can pass the same `ScanFilter.serviceData`
+copy to `matchesServiceDataFilter` throughout a scan. Caller-owned mutable
+maps still reflect key changes on each call.[^matcher]
 
 The [scan benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/scan_service_data.dart)
 times managed filtering of 10,000 synthetic results, including subscription

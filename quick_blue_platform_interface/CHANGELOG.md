@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Add `compileServiceDataFilter` to reuse the UUID prefix index across scan results.
+- Index multi-UUID service-data filter snapshots on first use.
 
 - Emit one error followed by done after terminal notification setup failure,
   without requiring consumer cancellation. Preserve pending-setup claim cleanup
