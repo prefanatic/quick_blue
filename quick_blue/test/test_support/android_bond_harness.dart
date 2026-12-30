@@ -15,8 +15,7 @@ final class AndroidBondHarness {
   static const _bondEventChannel =
       'dev.flutter.pigeon.quick_blue.QuickBlueEventApi.bondStateChanges';
 
-  final Map<int, List<Completer<void>>> _bondStateWaiters =
-      <int, List<Completer<void>>>{};
+  final _secondBondStateRead = Completer<void>();
   final Completer<void> _startPairingCompleter = Completer<void>();
   late messages.PlatformBondState _currentState;
   int bondStateCalls = 0;
@@ -36,13 +35,7 @@ final class AndroidBondHarness {
       ),
       (_) async {
         bondStateCalls += 1;
-        for (final expected in _bondStateWaiters.keys.toList()) {
-          if (bondStateCalls >= expected) {
-            for (final waiter in _bondStateWaiters.remove(expected)!) {
-              waiter.complete();
-            }
-          }
-        }
+        if (bondStateCalls == 2) _secondBondStateRead.complete();
         return <Object?>[_currentState];
       },
     );
@@ -80,16 +73,7 @@ final class AndroidBondHarness {
     });
   }
 
-  Future<void> waitForBondStateCalls(int expected) {
-    if (bondStateCalls >= expected) {
-      return Future<void>.value();
-    }
-    final waiter = Completer<void>();
-    _bondStateWaiters
-        .putIfAbsent(expected, () => <Completer<void>>[])
-        .add(waiter);
-    return waiter.future;
-  }
+  Future<void> get secondBondStateRead => _secondBondStateRead.future;
 
   Future<void> emit(messages.PlatformBondState state) async {
     final previousState = _currentState;

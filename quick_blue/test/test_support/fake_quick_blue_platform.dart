@@ -26,16 +26,12 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   var connectedDeviceIds = <String>[];
   ScanFilter? lastScanFilter;
   ScanOptions? lastScanOptions;
-  Completer<void>? nextSetNotifiable;
   Completer<void>? pendingConnect;
   final pendingConnects = <String, Completer<void>>{};
   CompanionAssociation? companionAssociation;
   List<CompanionAssociation> companionAssociations =
       const <CompanionAssociation>[];
   CompanionAssociationRequest? lastCompanionAssociateRequest;
-  AppleAccessory? selectedAppleAccessory;
-  List<AppleAccessory> appleAccessories = const <AppleAccessory>[];
-  List<AppleAccessoryPickerItem>? lastAppleAccessoryPickerItems;
   final _scanResultController = StreamController<BlueScanResult>.broadcast();
   final _bluetoothStateController =
       StreamController<BlueBluetoothState>.broadcast();
@@ -60,15 +56,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   void addBluetoothState(BlueBluetoothState state) {
     bluetoothState = state;
     _bluetoothStateController.add(state);
-  }
-
-  void addBondStateChange(
-    String deviceId,
-    BluetoothBondState state, {
-    required BluetoothBondState previousState,
-  }) {
-    currentBondState = state;
-    handleBondStateChanged(deviceId, state, previousState);
   }
 
   @override
@@ -218,32 +205,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   }
 
   @override
-  Future<bool> isAppleAccessorySetupSupported() async {
-    calls.add('isAppleAccessorySetupSupported');
-    return true;
-  }
-
-  @override
-  Future<AppleAccessory?> showAppleAccessoryPicker(
-    List<AppleAccessoryPickerItem> items,
-  ) async {
-    lastAppleAccessoryPickerItems = items;
-    calls.add('showAppleAccessoryPicker');
-    return selectedAppleAccessory;
-  }
-
-  @override
-  Future<List<AppleAccessory>> getAppleAccessories() async {
-    calls.add('getAppleAccessories');
-    return appleAccessories;
-  }
-
-  @override
-  Future<void> removeAppleAccessory(String deviceId) async {
-    calls.add('removeAppleAccessory $deviceId');
-  }
-
-  @override
   Future<void> discoverServices(String deviceId) async {
     calls.add('discoverServices $deviceId');
     for (final service in discoveredServices) {
@@ -267,11 +228,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
       'setNotifiable $deviceId $service $characteristic '
       '${bleInputProperty.value}',
     );
-    final completer = nextSetNotifiable;
-    if (completer != null) {
-      nextSetNotifiable = null;
-      await completer.future;
-    }
   }
 
   @override

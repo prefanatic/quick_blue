@@ -14,6 +14,8 @@ internal data class NotificationReleaseResult<Property>(
 internal class NotificationClaimSet<Key : Any, Client : Any, Property : Any> {
     private val claims = mutableMapOf<Key, MutableMap<Client, Property>>()
 
+    fun isClaimed(key: Key): Boolean = claims.containsKey(key)
+
     fun claim(key: Key, client: Client, property: Property): NotificationClaimResult<Property> {
         val clients = claims.getOrPut(key) { mutableMapOf() }
         val previous = clients[client]
