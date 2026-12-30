@@ -4,7 +4,7 @@ title: "Use the BLE explorer and test profiles"
 description: "Exercise device workflows and choose an integration test that proves the intended behavior."
 tags: ["example", "testing"]
 
-sources: [{"id": "source1", "resource": "../quick_blue/example/lib/src/ble_explorer_controller.dart"}, {"id": "source2", "resource": "../quick_blue/example/README.md"}, {"id": "source3", "resource": "../quick_blue/example/integration_test/ble_smoke_test.dart"}, {"id": "source4", "resource": "../quick_blue/example/integration_test/ble_characteristic_benchmark_test.dart"}, {"id": "lifecycle_tests", "resource": "../quick_blue/example/test/src/explorer_lifecycle_test.dart"}]
+sources: [{"id": "source1", "resource": "../quick_blue/example/lib/src/ble_explorer_controller.dart"}, {"id": "source2", "resource": "../quick_blue/example/README.md"}, {"id": "source3", "resource": "../quick_blue/example/integration_test/ble_smoke_test.dart"}, {"id": "source4", "resource": "../quick_blue/example/integration_test/ble_characteristic_benchmark_test.dart"}, {"id": "lifecycle_tests", "resource": "../quick_blue/example/test/src/explorer_lifecycle_test.dart"}, {"id": "epoch_tests", "resource": "../quick_blue/example/test/src/explorer_gatt_epoch_test.dart"}, {"id": "cleanup_tests", "resource": "../quick_blue/example/test/src/ble_gatt_session_test.dart"}]
 ---
 
 # Use the BLE explorer and test profiles
@@ -55,6 +55,23 @@ link closed: another engine may remain attached. Fake-clock controller tests in
 `test/src/explorer_lifecycle_test.dart` prove Dart ownership and UI behavior only.
 Native callbacks lack portable request IDs, so arbitrary late events racing a
 new same-device native attempt cannot be distinguished solely by Dart UI guards.
+
+## GATT refresh and device changes
+
+When a device reports a database change, the explorer clears its services,
+values, write drafts, write modes and notification subscriptions. While
+connected, it waits for bounded notification cleanup and any pending discovery
+before fetching the new services. Multiple changes queue one refresh. If
+discovery fails, use the manual refresh control. The explorer never repeats a
+write automatically.
+
+Switching devices or disconnecting retires the current results, even if you
+return to the same device. A stopped notification listener cannot overwrite
+a replacement. The controller records late errors in `gattErrors` without
+changing the current view. Tests in `explorer_gatt_epoch_test.dart` and
+`ble_gatt_session_test.dart` use simulated callbacks and cancellations. Native
+operations may still finish after the UI has moved on.
+See [database changes](gatt.md#database-changes-invalidate-snapshots).
 
 ## Choose the right hardware test
 

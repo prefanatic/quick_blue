@@ -11,8 +11,8 @@ on:
       - 'scripts/test_check_docs_site.py'
       - 'scripts/check-linux-consumer.py'
       - 'scripts/test_check_linux_consumer.py'
-      - 'scripts/publish-packages.sh'
-      - 'scripts/test_publish_packages.py'
+      - 'scripts/check-package-versions.sh'
+      - 'scripts/test_check_package_versions.py'
       - 'scripts/requirements-docs.txt'
       - '.github/workflows/docs.yml'
   push:
@@ -26,8 +26,8 @@ on:
       - 'scripts/test_check_docs_site.py'
       - 'scripts/check-linux-consumer.py'
       - 'scripts/test_check_linux_consumer.py'
-      - 'scripts/publish-packages.sh'
-      - 'scripts/test_publish_packages.py'
+      - 'scripts/check-package-versions.sh'
+      - 'scripts/test_check_package_versions.py'
       - 'scripts/requirements-docs.txt'
       - '.github/workflows/docs.yml'
   workflow_dispatch:
