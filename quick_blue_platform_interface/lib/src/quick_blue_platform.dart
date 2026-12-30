@@ -186,8 +186,7 @@ abstract class QuickBluePlatform extends PlatformInterface {
   Stream<BlueScanResult> get scanResultStream;
 
   late final _scanLifecycleCoordinator = ScanLifecycleCoordinator(
-    startScan: ({required scanFilter, required scanOptions}) =>
-        startScan(scanFilter: scanFilter, scanOptions: scanOptions),
+    startScan: startScan,
     stopScan: stopScan,
     scanResultStream: () => scanResultStream,
   );
@@ -313,36 +312,23 @@ abstract class QuickBluePlatform extends PlatformInterface {
     String deviceId,
     QuickBlueSecurityException error,
   ) async {
-    BluetoothBondState state;
     try {
-      state = await bondState(deviceId);
-    } on QuickBlueException catch (bondError) {
-      if (bondError.code == QuickBlueErrorCode.unsupported) {
+      switch (await bondState(deviceId)) {
+        case BluetoothBondState.notBonded:
+        case BluetoothBondState.bonding:
+          await pair(deviceId);
+          return QuickBlueSecurityRecoveryResult.recovered;
+        case BluetoothBondState.bonded:
+          return QuickBlueSecurityRecoveryResult.userActionRequired;
+        case BluetoothBondState.unknown:
+          return QuickBlueSecurityRecoveryResult.unsupported;
+      }
+    } on Object catch (failure) {
+      if (failure is QuickBlueException &&
+          failure.code == QuickBlueErrorCode.unsupported) {
         return QuickBlueSecurityRecoveryResult.unsupported;
       }
       return QuickBlueSecurityRecoveryResult.userActionRequired;
-    } on Object {
-      return QuickBlueSecurityRecoveryResult.userActionRequired;
-    }
-
-    switch (state) {
-      case BluetoothBondState.notBonded:
-      case BluetoothBondState.bonding:
-        try {
-          await pair(deviceId);
-          return QuickBlueSecurityRecoveryResult.recovered;
-        } on QuickBlueException catch (pairError) {
-          if (pairError.code == QuickBlueErrorCode.unsupported) {
-            return QuickBlueSecurityRecoveryResult.unsupported;
-          }
-          return QuickBlueSecurityRecoveryResult.userActionRequired;
-        } on Object {
-          return QuickBlueSecurityRecoveryResult.userActionRequired;
-        }
-      case BluetoothBondState.bonded:
-        return QuickBlueSecurityRecoveryResult.userActionRequired;
-      case BluetoothBondState.unknown:
-        return QuickBlueSecurityRecoveryResult.unsupported;
     }
   }
 
@@ -447,18 +433,18 @@ abstract class QuickBluePlatform extends PlatformInterface {
       return activeRecovery;
     }
 
-    late final Future<QuickBlueSecurityRecoveryResult> recovery;
-    recovery = () async {
-      try {
-        return await performSecurityRecovery(deviceId, error);
-      } finally {
-        if (identical(_securityRecoveryOperations[deviceId], recovery)) {
-          _securityRecoveryOperations.remove(deviceId);
-        }
-      }
-    }();
-    _securityRecoveryOperations[deviceId] = recovery;
-    return recovery;
+    // Publish the shared attempt before invoking a potentially synchronous
+    // platform override, including one that throws before returning a Future.
+    final recovery = Completer<QuickBlueSecurityRecoveryResult>();
+    _securityRecoveryOperations[deviceId] = recovery.future;
+    recovery.complete(
+      Future<QuickBlueSecurityRecoveryResult>.sync(
+        () => performSecurityRecovery(deviceId, error),
+      ).whenComplete(() {
+        _securityRecoveryOperations.remove(deviceId);
+      }),
+    );
+    return recovery.future;
   }
 
   /// Runs [operation], attempts security recovery once, and retries on success.
@@ -562,7 +548,8 @@ abstract class QuickBluePlatform extends PlatformInterface {
   /// Starts service discovery for [deviceId].
   ///
   /// Implementations should report each service and then call
-  /// [onServiceDiscoveryComplete].
+  /// [onServiceDiscoveryComplete] on success, or [handleServiceDiscoveryFailed]
+  /// when discovery fails after the platform accepts the request.
   Future<void> discoverServices(String deviceId);
 
   late final _serviceDiscoveryLifecycleCoordinator =
@@ -624,7 +611,13 @@ abstract class QuickBluePlatform extends PlatformInterface {
 
   /// Callback used by platform code to report service discovery completion.
   OnServiceDiscoveryComplete get onServiceDiscoveryComplete {
-    return _handleServiceDiscoveryComplete;
+    return _serviceDiscoveryLifecycleCoordinator.handleComplete;
+  }
+
+  /// Rejects pending discovery for this device, discarding partial results.
+  void handleServiceDiscoveryFailed(String deviceId, QuickBlueException error) {
+    _serviceDiscoveryLifecycleCoordinator.handleFailure(deviceId, error);
+    _operationWaits.forget(deviceId, 'discoverServices');
   }
 
   /// Enables or disables notifications or indications for a characteristic.
@@ -649,14 +642,20 @@ abstract class QuickBluePlatform extends PlatformInterface {
               bleInputProperty,
               beforeSubmission,
             ) {
-              return runWithSecurityRecovery(deviceId, () {
+              return runWithSecurityRecovery(deviceId, () async {
                 beforeSubmission?.call();
-                return setNotifiable(
-                  deviceId,
-                  service,
-                  characteristic,
-                  bleInputProperty,
-                );
+                try {
+                  await setNotifiable(
+                    deviceId,
+                    service,
+                    characteristic,
+                    bleInputProperty,
+                  );
+                } on QuickBlueSecurityException {
+                  // Recovery itself can initiate pairing on a replacement link.
+                  beforeSubmission?.call();
+                  rethrow;
+                }
               });
             },
       );
@@ -685,7 +684,8 @@ abstract class QuickBluePlatform extends PlatformInterface {
   ///
   /// Streams for the same characteristic share one native notification
   /// lifecycle. The first listener enables updates and the last listener to
-  /// cancel disables them.
+  /// cancel disables them. A disconnected event ends this device's
+  /// subscriptions. Listen again after reconnecting.
   /// [beforeSubmission] validates an opt-in bound handle before setup or retry;
   /// it does not guard teardown of an already acquired notification claim.
   Stream<Uint8List> characteristicNotifications(
@@ -730,8 +730,9 @@ abstract class QuickBluePlatform extends PlatformInterface {
 
   /// Reads a characteristic value and completes with the value bytes.
   ///
-  /// Platform implementations may override this to return native read results
-  /// directly. The default preserves the older [readValue] event contract.
+  /// Platforms with interleaved notifications or concurrent reads must
+  /// override this to return the native response directly. The legacy
+  /// [readValue] fallback treats the first matching value as the response.
   Future<Uint8List> readCharacteristicValue(
     String deviceId,
     String service,
@@ -835,6 +836,7 @@ abstract class QuickBluePlatform extends PlatformInterface {
                   : 'Bluetooth device $deviceId disconnected remotely.',
             );
       }
+      _characteristicLifecycleCoordinator.handleDisconnected(deviceId);
       _serviceDiscoveryLifecycleCoordinator.handleDisconnected(
         deviceId,
         error:
@@ -892,10 +894,6 @@ abstract class QuickBluePlatform extends PlatformInterface {
       characteristicDetails,
     );
     _onServiceDiscovered?.call(deviceId, serviceId, characteristicIds);
-  }
-
-  void _handleServiceDiscoveryComplete(String deviceId) {
-    _serviceDiscoveryLifecycleCoordinator.handleComplete(deviceId);
   }
 
   void _handleValueChanged(
