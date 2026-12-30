@@ -97,3 +97,10 @@ these contracts; adapter removal/radio behavior remains unverified.[^source4]
 The [scan lifecycle regressions](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/scan_session_test.dart)
 hold native start/stop replies, inject a failed stop, remove/replace adapters and
 assert retries, queued starts, independent filter/watch state and final stop calls.
+
+Linux checks service-data prefixes before building a result. Other active
+filters can still require manufacturer data or advertised service UUIDs.
+To measure filtering and result delivery on synthetic updates, compile
+`dart compile exe quick_blue_linux/benchmark/rejected_scan.dart -o /tmp/rejected-scan`
+from the workspace root and run `/tmp/rejected-scan`. The benchmark counts UUID
+list reads and excludes D-Bus decoding and radio traffic.
