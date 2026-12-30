@@ -78,11 +78,11 @@ Future<void> main(List<String> args) async {
   });
   print(jsonEncode({'kind': 'armed', 'case': scenario, ...metrics()}));
   socket.sink.add(Uint8List.fromList([1, 2, 3, 4]));
-  // Only the yielding zero-write case gets here. It is not operation success.
-  await Future<void>.delayed(const Duration(seconds: 30));
+  await Future<void>.delayed(const Duration(milliseconds: 500));
   socket.sink.close();
   await subscription.cancel();
   heartbeat.cancel();
+  print(jsonEncode({'kind': 'closed', ...metrics()}));
   port.send('stop');
   observer.kill();
 }

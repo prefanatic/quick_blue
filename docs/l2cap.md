@@ -112,10 +112,20 @@ Linux reports `supportsL2capSockets: true` unconditionally; it does not probe
 library. Missing libraries fail when opening the socket, not during the capability
 query.[^source3]
 
+Linux processes up to 256 receive calls per 20 ms poll, including interrupted
+calls. A larger burst can take additional polls. After eight send attempts on
+the same chunk with EINTR or initial EINVAL, the channel releases the temporary
+write buffer and waits 20 ms before resuming at the same offset. This keeps
+timers and explicit close responsive under sustained retries. The retry count
+across turns remains unbounded, so close the sink if the peer stalls.[^source4]
+The [scripted socket tests](testing.md#linux-l2cap-syscall-characterization)
+exercise the Dart control flow without a radio.
+
 See [platform setup](platform-setup.md), [capabilities](capabilities.md), and
 [GATT chunked writes](gatt.md) for the alternative transport.
 
 [^source3]: Linux capability declaration and L2CAP opening path.
+[^source4]: Linux receive poll and queued write retry loops.
 [^source6]: Darwin Dart L2CAP session bridge.
 [^regressions]: Controlled fake-messenger lifecycle regressions.
 [^native]: Existing device-keyed open/close/write Swift bridge.

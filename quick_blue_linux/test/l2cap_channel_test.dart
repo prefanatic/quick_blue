@@ -48,13 +48,32 @@ void main() {
     expect(allocator.allocations, allocator.frees);
   }
 
-  for (final scenario in ['success', 'partial', 'eintr', 'eagain']) {
+  for (final scenario in [
+    'success',
+    'partial',
+    'eintr',
+    'eagain',
+    'burst-eintr',
+    'burst-einval',
+  ]) {
     test('$scenario sends exact bytes and closes once', () async {
       final payload = Uint8List.fromList(List.generate(150, (i) => i));
       if (scenario == 'partial') {
         native.sendResults = List.generate(10, (_) => (7, 0));
       }
       if (scenario == 'eintr') native.sendResults = [(-1, L2capErrno.eintr)];
+      if (scenario == 'burst-eintr') {
+        native.sendResults = [
+          (7, 0),
+          ...List.filled(17, (-1, L2capErrno.eintr)),
+        ];
+      }
+      if (scenario == 'burst-einval') {
+        native.sendResults = List.filled(17, (
+          -1,
+          L2capErrno.einval,
+        ), growable: true);
+      }
       if (scenario == 'eagain') {
         native.sendResults = [(-1, L2capErrno.eagain), (-1, L2capErrno.eagain)];
       }
@@ -72,6 +91,9 @@ void main() {
         expect(native.sent, orderedEquals(payload));
         if (scenario == 'eagain') {
           expect(ticks, greaterThan(1));
+          expect(native.recvCalls, greaterThan(0));
+        }
+        if (scenario.startsWith('burst-')) {
           expect(native.recvCalls, greaterThan(0));
         }
         if (scenario == 'success') expect(native.sendCalls, 3);
@@ -153,6 +175,26 @@ void main() {
       }
     });
   }
+  test('receive burst drains across polls before EOF', () async {
+    native.recvResults = [...List.filled(300, (1, 0)), (0, 0)];
+    final socket = await channel().open().timeout(deadline);
+    final events = <BleL2CapSocketEvent>[];
+    int? callsAtFirstDelivery;
+    final subscription = socket.stream.listen((event) {
+      callsAtFirstDelivery ??= native.recvCalls;
+      events.add(event);
+    });
+    try {
+      await until(() => events.any((e) => e is BleL2CapSocketEventClosed));
+      expect(events.whereType<BleL2CapSocketEventData>(), hasLength(300));
+      expect(callsAtFirstDelivery, 256);
+      expect(native.recvCalls, 301);
+      balanced();
+    } finally {
+      socket.sink.close();
+      await subscription.cancel().timeout(deadline);
+    }
+  });
   for (final error in [0, 5]) {
     test(
       'recv data then ${error == 0 ? 'EOF' : 'fatal error'} cleans',

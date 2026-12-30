@@ -36,6 +36,9 @@
 
 ### Headless Linux
 
+- Yield during repeated Linux L2CAP send interruptions, initial EINVAL and
+  sustained receive traffic so timers and socket closure can run.
+
 - Confirm current notification acquisition after retirement of older BlueZ
   wrappers, which may alias the same native endpoint even after object recreation.
   Do not report successful setup with a claim disabled by its own retirement;

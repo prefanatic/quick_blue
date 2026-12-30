@@ -28,6 +28,9 @@ class L2capChannel {
        _mtuRefreshPending = true;
 
   static const int _pollIntervalMs = 20;
+  // Leave room for bursts while guaranteeing a turn for timers and close.
+  static const int _receiveCallsPerPoll = 256;
+  static const int _sendAttemptsPerChunk = 8;
 
   /// Maximum connect() attempts before giving up, including the retries after a
   /// security-level downgrade or EINTR.
@@ -324,7 +327,7 @@ class L2capChannel {
     }
 
     receiveLoop:
-    while (!_closed) {
+    for (var calls = 0; calls < _receiveCallsPerPoll && !_closed; calls++) {
       final received = libc.recv(fd, bufferPtr, _receiveCapacity, MSG_DONTWAIT);
       if (received > 0) {
         final data = Uint8List(received);
@@ -416,7 +419,12 @@ class L2capChannel {
           remaining: remaining,
           chunkLimit: _peerTransmitMtu,
         );
-        while (true) {
+        for (var attempt = 0; ; attempt++) {
+          if (attempt == _sendAttemptsPerChunk) {
+            // Reuse the backpressure delay and release the temporary buffer.
+            frame.offset = offset;
+            return false;
+          }
           final written = libc.send(_fd!, chunkPtr, chunkLength, 0);
           if (written > 0) {
             offset += written;

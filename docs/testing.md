@@ -360,12 +360,14 @@ not kernel descriptors.
 
 The [parent watchdog](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/l2cap_harness_test.dart) launches
 separate Dart processes for persistent first-chunk EINVAL, send/recv EINTR,
-always-readable receive and zero-byte send. It waits at most 15 seconds for the
-armed record, observes for 500 ms, then sends SIGKILL and waits at most five seconds
-for process exit/reaping. Cleanup also kills/reaps on assertion/startup failure.
-JSON records include the actual exit code, elapsed time, syscall/ownership counters,
-main-isolate heartbeat and an independent reporter-isolate heartbeat. Do not run
-the child runner directly: its non-yielding cases cannot be stopped by Dart timers.
+always-readable receive and zero-byte send. It allows up to 90 seconds for
+the child to start on a loaded host. The child runs 500 ms of scripted I/O
+and then explicitly closes its socket. It must exit normally within five
+seconds after arming. The parent kills and reaps a stalled child on failure.
+JSON records include exit code, elapsed time including startup,
+syscall/ownership counters, main-isolate heartbeat and an independent
+reporter-isolate heartbeat. Always use the parent watchdog because a
+regression can stall the child isolate and prevent timer-based cleanup.
 The pure-Dart tests locate the package or workspace Pub configuration for child
 processes, so the same watchdog runs in both workspace and isolated package checks.
 Standalone tests reuse their running Dart executable even when its SDK is absent
@@ -374,17 +376,16 @@ For a safely bounded single reproduction:
 
 ```sh
 (cd quick_blue_linux && flutter test test/l2cap_harness_test.dart \
-  --plain-name 'send-einval: watchdog termination is failure characterization' \
+  --plain-name 'send-einval: persistent I/O allows heartbeats and close' \
   --reporter expanded)
 ```
 
-The watchdog assertions characterize
-non-yielding send/receive loops, versus zero-send's responsive but non-completing
-retry loop. SIGKILL is **failure characterization, never successful operation or
-channel cleanup**: live allocations/fake fds in the last snapshot remain owned
-until process termination, which does not execute channel finalizers. These tests
-and the example build prove scripted control flow and compilation only, not a
-working L2CAP peripheral, real syscalls, MTU negotiation or native readiness.
+The watchdog checks that the main isolate continues ticking and that explicit
+close releases the fake descriptor and every tracked allocation. A responsive
+retry does not establish successful delivery. Finite send retries test exact
+bytes after partial progress, and a 300-packet receive burst tests delivery
+before EOF across multiple polls. These tests cover scripted control flow only.
+Real syscalls, MTU negotiation and peripheral behavior require separate proof.
 
 ## Report evidence, not assumptions
 

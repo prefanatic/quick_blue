@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Yield during repeated Linux L2CAP send interruptions, initial EINVAL and
+  sustained receive traffic so timers and socket closure can run.
+
 - Map BlueZ authorization failures into cross-platform security recovery.
 - Apply service-data UUID and payload-prefix filters to scan results.
 - Share BlueZ connections across Flutter engines using serialized per-engine
