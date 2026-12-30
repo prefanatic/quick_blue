@@ -10,9 +10,7 @@ and `package:quick_blue_linux/quick_blue_linux.dart`, then explicitly call
 
 See [matched-source installation and migration](../docs/install.md#standalone-dart-linux)
 and [standalone tests](../docs/testing.md#standalone-package-boundary).
-Use the same source revision for all repository packages; Linux's
-[publication metadata issue](../docs/install.md#publication-compatibility-limit)
-currently prevents a hosted release. This package does not export Android/Pigeon
+Use the same source revision for all repository packages. This package does not export Android/Pigeon
 channel code. Companion/accessory APIs remain available; check platform
 capabilities before using them.
 
