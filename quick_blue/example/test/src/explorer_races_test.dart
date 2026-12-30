@@ -13,7 +13,10 @@ class _HeldReadPlatform extends FakeQuickBluePlatform {
     String id,
     String service,
     String characteristic,
-  ) => result.future;
+  ) {
+    calls.add('read $id');
+    return result.future;
+  }
 }
 
 void main() {
@@ -60,15 +63,20 @@ void main() {
       'late read after A to B to A cannot update selection (failure=$fail)',
       () async {
         await controller.selectDevice('A');
-        final read = controller.readCharacteristic(
+        platform.discoveredServices = [
           BluetoothService(
             deviceId: 'A',
             uuid: '180f',
             characteristics: ['2a19'],
           ),
+        ];
+        await controller.connectSelected();
+        final read = controller.readCharacteristic(
+          controller.services.single,
           '2a19',
         );
         await pumpEventQueue();
+        expect(platform.calls, contains('read A'));
         await controller.selectDevice('B');
         await controller.selectDevice('A');
         final before = controller.status;

@@ -424,7 +424,13 @@ These are checked-in regression assertions, not a record of a run on a particula
 revision. Record actual commands, revision and results separately.
 
 Run `dart test` in the isolated Linux copy created by the standalone consumer
-check. `test/lifecycle_cleanup_test.dart` covers caller cancellation before
+check. `test/adapter_contract_test.dart` uses fake BlueZ devices to check that
+a notification cannot replace a pending read result, duplicate UUIDs route to
+the correct device and service, and authorization errors retain their context.
+It also checks shared notification subscriptions and cancellation during setup.
+These tests run without a system bus or radio.
+
+`test/lifecycle_cleanup_test.dart` covers caller cancellation before
 start, during lease acquisition and during native connect, delayed completion,
 retry, permission denial, failed connect, acquired setup cleanup and double
 close. `test/gatt_session_test.dart` covers failed/cleared discovery, retry,
