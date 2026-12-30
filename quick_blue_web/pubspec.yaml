@@ -1,5 +1,6 @@
 name: quick_blue_web
 description: Web Bluetooth implementation of Quick Blue.
+publish_to: none
 version: 0.5.0
 repository: https://github.com/prefanatic/quick_blue/tree/master/quick_blue_web
 environment:
