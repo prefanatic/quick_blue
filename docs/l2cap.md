@@ -115,6 +115,12 @@ Linux reports `supportsL2capSockets: true` unconditionally; it does not probe
 library. Missing libraries fail when opening the socket, not during the capability
 query.[^source3]
 
+Linux opens sockets in nonblocking mode and waits up to 15 seconds for a
+pending connection. Receive polling yields after 64 reads. The channel reports
+an error and closes after eight consecutive interrupted receives or eight
+unsuccessful send attempts involving interruptions, first-chunk EINVAL or
+zero-byte writes. EAGAIN still defers the write until a later poll.
+
 See [platform setup](platform-setup.md), [capabilities](capabilities.md), and
 [GATT chunked writes](gatt.md) for the alternative transport.
 

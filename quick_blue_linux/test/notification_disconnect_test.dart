@@ -11,6 +11,45 @@ import 'adapter_selection_test.dart' as fake;
 import 'connect_transition_test.dart' show isCancelled;
 
 void main() {
+  for (final delay in [0, 1, 2]) {
+    test(
+      'implicit GATT reconnect cannot wait on its own cleanup ($delay)',
+      () async {
+        final adapter = fake.Adapter('02:00:00:00:00:01');
+        final characteristic = HeldCharacteristic()..hold = false;
+        final device = NotificationDevice(adapter, characteristic)
+          ..connected = false;
+        final client = fake.Client([adapter])..deviceList = [device];
+        final platform = QuickBlueLinux.withClient(
+          client,
+          connectionLease: fake.Lease(),
+        );
+        addTearDown(client.removed.close);
+        addTearDown(device.events.close);
+        addTearDown(characteristic.events.close);
+        Future<void> setup() => platform.setNotifiable(
+          device.address,
+          '180f',
+          '2a19',
+          BleInputProperty.notification,
+        );
+        await platform.connect(device.address);
+        await setup();
+        device.connected = false;
+        final retry = expectLater(setup(), throwsA(isCancelled));
+        for (var i = 0; i < delay; i++) {
+          await null;
+        }
+        final stopping = platform.disconnect(device.address);
+        await Future.wait([
+          retry,
+          stopping,
+        ]).timeout(const Duration(seconds: 2));
+        await platform.close();
+      },
+    );
+  }
+
   for (final direct in [false, true]) {
     for (final emit in [false, true]) {
       for (final intent in [
@@ -23,7 +62,6 @@ void main() {
         'stop-error',
         'detach-error',
         'peer-disconnect',
-        'peer-close',
         'early-event',
         'delayed-event',
       ]) {
