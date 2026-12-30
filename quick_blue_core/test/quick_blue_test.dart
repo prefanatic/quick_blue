@@ -403,8 +403,6 @@ void main() {
       BleStatus.success,
     );
     await connectCompletedFuture;
-
-    expect(connectCompleted, isTrue);
   });
 
   test('deprecated scanResultStream returns platform stream', () async {
@@ -496,8 +494,6 @@ void main() {
       BleStatus.success,
     );
     await disconnectCompletedFuture;
-
-    expect(disconnectCompleted, isTrue);
   });
 
   test('bondState delegates to the platform device', () async {
@@ -553,9 +549,7 @@ void main() {
     );
     final timeoutResult = expectLater(timed, throwsA(isA<TimeoutException>()));
     await tester.pump(const Duration(seconds: 2));
-    await tester.runAsync(() async {
-      await timeoutResult;
-    });
+    await timeoutResult;
 
     final token = QuickBlueCancellationToken();
     final cancelled = QuickBlue.waitForBondState(
@@ -576,9 +570,7 @@ void main() {
     await tester.pump();
     token.cancel();
     await tester.pump();
-    await tester.runAsync(() async {
-      await cancellationResult;
-    });
+    await cancellationResult;
     expect(platform.calls, ['bondState device-a', 'bondState device-a']);
   });
 

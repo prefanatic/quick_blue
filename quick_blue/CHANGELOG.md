@@ -1,5 +1,10 @@
 ## Unreleased
 
+- Release completed reconnect waiters and prevent retired notification
+  requests from initiating security recovery.
+- Close notification streams on disconnect, release unused value routes and
+  retry timers, and allow recovery after synchronous connection errors.
+  Clarify ambiguous characteristic errors.
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 

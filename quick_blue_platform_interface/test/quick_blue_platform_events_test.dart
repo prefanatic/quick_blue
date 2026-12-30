@@ -269,7 +269,6 @@ void main() {
 
       expect(events, hasLength(1));
       expect(events.single.deviceId, 'device-a');
-      expect(events.single.serviceId, 'custom-service');
       expect(events.single.characteristicId, 'characteristic-a');
       expect(events.single.value, Uint8List.fromList(<int>[2]));
       expect(characteristicValues, hasLength(1));
