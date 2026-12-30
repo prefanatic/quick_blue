@@ -134,6 +134,7 @@ abstract class QuickBlueApi {
   );
   void companionDisassociate(int associationId);
   List<PlatformCompanionAssociation> getCompanionAssociations();
+  @async
   void discoverServices(String deviceId);
   // Async so the reply can be deferred until the CCCD descriptor write
   // completes (onDescriptorWrite) rather than when the write is merely queued.
@@ -163,6 +164,7 @@ abstract class QuickBlueApi {
 
   @async
   void openL2cap(String deviceId, int psm);
+  @async
   void closeL2cap(String deviceId);
   void writeL2cap(String deviceId, Uint8List value);
 }

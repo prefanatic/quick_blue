@@ -45,6 +45,4 @@ class TestClock {
   Future<void> pump([Duration duration = Duration.zero]) async {
     clock.elapse(duration);
   }
-
-  Future<T> runAsync<T>(Future<T> Function() action) => action();
 }

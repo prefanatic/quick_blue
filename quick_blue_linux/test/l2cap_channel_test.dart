@@ -48,6 +48,72 @@ void main() {
     expect(allocator.allocations, allocator.frees);
   }
 
+  test('sets nonblocking before initiating connect', () async {
+    final socket = await channel().open();
+    socket.sink.close();
+    expect(native.nonBlockingAtConnect, isTrue);
+    balanced();
+  });
+
+  for (final error in [0, 111]) {
+    test('EINPROGRESS waits for writable and checks SO_ERROR=$error', () async {
+      native.connectResults = [(-1, 115)];
+      native.pollResults.addAll([0, 1]);
+      native.connectionError = error;
+      final pending = channel().open().timeout(deadline);
+      if (error == 0) {
+        final socket = await pending;
+        socket.sink.close();
+      } else {
+        await expectLater(
+          pending,
+          throwsA(
+            isA<OSError>().having((e) => e.errorCode, 'connect errno', error),
+          ),
+        );
+      }
+      expect(native.connectCalls, 1);
+      expect(native.pollCalls, 2);
+      expect(native.connectionChecks, 1);
+      balanced();
+    });
+  }
+
+  test(
+    'refresh after a full packet replaces the next receive pointer',
+    () async {
+      native.firstSuccessfulQuery = 3;
+      native.recvResults = [(32, 0), (0, 0)];
+      final socket = await channel().open();
+      final events = await socket.stream.toList().timeout(deadline);
+      expect(
+        events.whereType<BleL2CapSocketEventData>().single.data,
+        hasLength(32),
+      );
+      expect(native.mtuQueries, 3);
+      expect(native.receiveBuffers[1], isNot(native.receiveBuffers.first));
+      balanced();
+    },
+  );
+
+  test('EPIPE closes without a secondary write queue failure', () async {
+    final failures = <Object?>[];
+    final logs = Logger.root.onRecord.listen((record) {
+      if (record.level >= Level.SEVERE) failures.add(record.error);
+    });
+    addTearDown(logs.cancel);
+    native.persistentSend = (-1, L2capErrno.epipe);
+    final socket = await channel().open();
+    final events = socket.stream.toList();
+    socket.sink.add(Uint8List(1));
+    expect(
+      (await events.timeout(deadline)).whereType<BleL2CapSocketEventError>(),
+      hasLength(1),
+    );
+    expect(failures, isEmpty);
+    balanced();
+  });
+
   for (final scenario in ['success', 'partial', 'eintr', 'eagain']) {
     test('$scenario sends exact bytes and closes once', () async {
       final payload = Uint8List.fromList(List.generate(150, (i) => i));
@@ -188,6 +254,7 @@ void main() {
       try {
         socket.sink.add(Uint8List(150));
         await until(() => native.sent.length == 150);
+        await until(() => native.mtuQueries > 1);
         expect(native.sendCalls, 1);
         socket.sink.close();
         balanced();

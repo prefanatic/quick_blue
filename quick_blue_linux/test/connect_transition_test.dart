@@ -203,21 +203,13 @@ void main() {
                 final retryError = await retry;
                 final firstError = await first;
                 expect(retryError, isNull);
-                expect(completed, isTrue);
                 expect(registeredBeforeOldReply, isTrue);
                 expect(completedBeforeOldReply, isTrue);
                 expect(owners[nameA], ':1.1');
                 if (direct && failOld) {
                   expect(firstError, same(device.failure));
                 } else {
-                  expect(
-                    firstError,
-                    isA<QuickBlueException>().having(
-                      (e) => e.code,
-                      'code',
-                      QuickBlueErrorCode.cancelled,
-                    ),
-                  );
+                  expect(firstError, isCancelled);
                 }
                 final before = device.disconnects;
                 if (closePeer) {

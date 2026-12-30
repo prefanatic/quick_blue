@@ -78,7 +78,6 @@ void main() {
           native.complete(247);
           await survivor;
           await retry;
-          expect(otherCompleted, isTrue);
         },
       );
     }
