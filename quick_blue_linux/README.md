@@ -6,9 +6,7 @@ Also usable with standalone Dart through `quick_blue_core`, with explicit
 `QuickBlueLinux.registerWith()` registration and no Flutter SDK or engine.
 See the [matched-source migration recipe](../docs/install.md#standalone-dart-linux).
 Flutter's generated registration remains supported through federated plugin
-metadata. Use matched source revisions: the
-[Linux publication metadata issue](../docs/install.md#publication-compatibility-limit)
-currently prevents a hosted release. Bluetooth hardware and physical ARM64 devices
+metadata. Use matched source revisions. Bluetooth hardware and physical ARM64 devices
 remain untested.
 
 The [pure-Dart operator CLI](example/README.md) lists/selects adapters, scans with
