@@ -108,8 +108,8 @@ class BluetoothGatt {
 
   // Build only the requested scope. A lookup under one service should not
   // normalize characteristics belonging to every other service.
-  late final _allCharacteristics = _CharacteristicIndex(services);
-  late final _servicesByUuid = _indexServices();
+  _CharacteristicIndex? _allCharacteristics;
+  Map<_UuidKey, _CharacteristicIndex>? _servicesByUuid;
 
   Map<_UuidKey, _CharacteristicIndex> _indexServices() {
     final groups = <_UuidKey, List<BluetoothService>>{};
@@ -142,10 +142,24 @@ class BluetoothGatt {
       ];
     }
 
-    final index = service == null
-        ? _allCharacteristics
-        : _servicesByUuid[_uuidKey(service)];
-    return index?.byUuid[_uuidKey(characteristic)] ?? const [];
+    final key = _uuidKey(characteristic);
+    if (service == null) {
+      // Once we have a complete index, service-specific indexes are redundant.
+      _servicesByUuid = null;
+      final index = _allCharacteristics ??= _CharacteristicIndex(services);
+      return index.byUuid[key] ?? const [];
+    }
+    final all = _allCharacteristics;
+    if (all != null) {
+      final matches = all.byUuid[key];
+      if (matches == null) return const [];
+      return [
+        for (final match in matches)
+          if (matchesBluetoothUuid(match.service.uuid, service)) match,
+      ];
+    }
+    final groups = _servicesByUuid ??= _indexServices();
+    return groups[_uuidKey(service)]?.byUuid[key] ?? const [];
   }
 
   _BluetoothGattCharacteristic _resolveCharacteristic(

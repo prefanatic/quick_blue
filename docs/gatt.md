@@ -34,7 +34,8 @@ Missing or duplicate UUIDs produce `notFound` or `ambiguous`, not an arbitrary p
 
 The first lookup scans the snapshot directly. Repeated lookups build a UUID
 index on demand, scoped to the requested service or to the whole snapshot when
-the service is omitted. Both indexes can coexist until the snapshot is released.
+the service is omitted. A whole-snapshot index
+replaces the service-specific indexes and serves both lookup modes.
 Invalidation still rejects new lookups, including cached matches.
 
 To measure local lookup costs, run `dart compile exe
