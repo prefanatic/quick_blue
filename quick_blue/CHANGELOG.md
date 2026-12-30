@@ -34,6 +34,8 @@
 - On Linux, keep L2CAP connection and I/O nonblocking, bound stalled retries,
   and handle socket errors and small packet buffers. Track adapter and device
   removal, cancel pending connections and reject stale GATT operations.
+- Refresh the BLE explorer when the GATT database changes. Ignore late results
+  after switching devices, disconnecting or restarting notifications.
 
 - Disable pub.dev publishing for all seven packages. Install from Git using
   the same revision for each package.

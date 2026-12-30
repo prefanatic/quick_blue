@@ -30,6 +30,10 @@ Quick Blue D-Bus policy are required. Extract the Windows x64 ZIP and launch
 
 ## BLE smoke test
 
+Keep device profiles, advertisement dumps and signing keys local. The example
+ignores `smoke.local.json`, `.env`, `.env.*`, `key.properties`, `*.jks` and
+`*.keystore`. Review other filenames and captured identifiers before committing.
+
 The integration smoke test scans for nearby BLE advertisements, tries to connect
 to matching devices, discovers services, reads a discovered readable
 characteristic, optionally writes a caller-provided characteristic, and
