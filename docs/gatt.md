@@ -96,6 +96,11 @@ A late security failure from a retired notification setup cannot initiate
 pairing on a new connection. This does not cancel pairing already submitted
 to the operating system.
 
+On Windows, a pending notification change stays reserved across engine
+detach. If an enable succeeds after the caller leaves, the remaining host
+attempts to disable the descriptor unless another engine has claimed it.
+A failed cleanup remains eligible for retry.
+
 Linux tracks native claims independently of replaceable property watches and
 discovery caches. Same-UUID rediscovery can resolve a different native endpoint:
 successful setup records that acquisition and attempts to retire obsolete targets.
