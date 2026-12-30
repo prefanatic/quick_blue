@@ -15,9 +15,7 @@ Standalone Dart 3.13 acceptance and its Flutter-free dependency graph are retain
 
 For Linux services without Flutter, use `quick_blue_core` with `quick_blue_linux`
 and register the Linux implementation explicitly. Flutter imports stay unchanged.
-Follow the [standalone installation instructions](docs/install.md#standalone-dart-linux);
-the packages currently require matched source revisions because Linux publication
-metadata validation fails.
+Follow the [standalone installation instructions](docs/install.md#standalone-dart-linux).
 Linux supports explicit adapter addresses and client shutdown; see
 [adapter selection](docs/scanning.md#linux-adapter-selection) and
 [cleanup](docs/connections.md#linux-client-shutdown).
@@ -36,7 +34,7 @@ do not test a physical Raspberry Pi or Bluetooth radio.
 ## Get started
 
 1. [Install from Git](docs/install.md), using the same revision for all federated
-   packages. Hosted releases may not contain the changes documented here.
+   packages.
 2. [Configure your platform](docs/platform-setup.md), including Bluetooth
    permissions and Linux D-Bus policy.
 3. Follow the [scan, connect and read quickstart](docs/quickstart.md).

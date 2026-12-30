@@ -1,5 +1,6 @@
 name: quick_blue_core
 description: Pure Dart Bluetooth LE facade shared by Flutter and headless consumers.
+publish_to: none
 version: 0.5.0
 repository: https://github.com/prefanatic/quick_blue/tree/master/quick_blue_core
 environment:
