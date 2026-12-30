@@ -2,12 +2,19 @@
 
 - Drain Android L2CAP writes on local close with a 15-second deadline.
   Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
+- Reject invalid Darwin L2CAP PSMs before touching the shared channel and
+  serialize accessory session registration with invalidation.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
 - On Android, surface discovery failures, retire stalled GATT queues and isolate
   detached clients. Restore notification state on failure, handle batched scans
   and missing adapters, expand short companion UUIDs, and fix connection,
   security, MTU and L2CAP stream lifetimes.
+- On iOS and macOS, route callbacks to their characteristic instance, wait for
+  duplicate services and report discovery and L2CAP failures. Reject invalid
+  numeric IDs, noncanonical device UUIDs and multiple manufacturer filters.
+  Allow AccessorySetupKit retry after invalidation.
+
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.

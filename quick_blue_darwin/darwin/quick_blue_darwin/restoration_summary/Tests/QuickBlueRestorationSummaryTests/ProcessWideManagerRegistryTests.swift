@@ -95,7 +95,7 @@ final class ProcessWideManagerRegistryTests: XCTestCase {
         let registry = Registry()
         weak var releasedClient: FakeClient?
 
-        autoreleasepool {
+        func registerAndRelease() {
             let client = FakeClient()
             releasedClient = client
             registry.register(client)
@@ -106,6 +106,11 @@ final class ProcessWideManagerRegistryTests: XCTestCase {
             registry.unregister(client)
         }
 
+        #if canImport(ObjectiveC)
+        autoreleasepool(invoking: registerAndRelease)
+        #else
+        registerAndRelease()
+        #endif
         XCTAssertNil(releasedClient)
         XCTAssertNotNil(registry.managerIfCreated)
     }

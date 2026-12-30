@@ -97,16 +97,16 @@ for five additional seconds. A controlled late opened event within this window
 triggers another close and releases the listener; a terminal error/closed event
 or expiry also releases it. Another open for that device in this platform
 instance is rejected while its session or cleanup window remains active.
-This is bounded cleanup, not native cancellation: the existing Swift close
-API requires an installed stream delegate and can fail before one exists.
+Close cannot cancel a pending CoreBluetooth open. On an attached device,
+closing before a stream delegate exists is safe and has no effect.
 Cleanup failures when there is no returned socket are reported through
 `FlutterError.reportError`. Events after the cleanup window, other engines or
 another platform instance cannot be correlated or safely cancelled by this
 device-only schema. Avoid immediate retry after an unresolved timeout.
 
-These contracts are exercised by the fake-messenger regressions, not Apple
-peripheral tests. Native nil-channel error emission and physical Apple L2CAP
-behavior remain unverified; Swift and the Pigeon schema are unchanged.[^source6][^regressions][^native]
+The Swift harness verifies that a nil channel with an open error delivers the
+failure to Dart and permits cleanup. Fake-messenger tests cover the Dart
+lifecycle. Physical Apple L2CAP behavior remains unverified.[^source6][^regressions][^native]
 
 ## Linux gotcha
 
