@@ -91,7 +91,9 @@ The paths above are placeholders. External path dependencies do not pull in the
 repository's Flutter workspace. To test these packages as roots, the verifier
 copies their sources outside the repository and supplies `resolution: null` in
 copied `pubspec_overrides.yaml` files; it never modifies source manifests or the
-pub cache. Run it with a separately installed Dart 3.13 SDK:
+pub cache. Run it with a separately installed Dart 3.13 SDK and Python with
+PyYAML 6.x (also included in the documentation environment). The verifier
+parses each resolved manifest, including inline YAML mappings.
 
 ```sh
 python3 scripts/check-headless-consumer.py --dart /absolute/dart-sdk/bin/dart

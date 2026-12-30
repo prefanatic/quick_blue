@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FLUTTER_VERSION: "3.47.6"
+  FLUTTER_VERSION: "3.47.7"
 
 jobs:
   build-android:
@@ -86,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           cd quick_blue/example
-          flutter build ios --simulator --release
+          flutter build ios --simulator --debug
           cd "$GITHUB_WORKSPACE"
           asset="quick_blue-example-${RELEASE_TAG}-ios-simulator.zip"
           ditto -c -k --sequesterRsrc --keepParent quick_blue/example/build/ios/iphonesimulator/Runner.app "$asset"
@@ -127,7 +127,7 @@ jobs:
           flutter build macos --release
           cd "$GITHUB_WORKSPACE"
           asset="quick_blue-example-${RELEASE_TAG}-macos.zip"
-          ditto -c -k --sequesterRsrc --keepParent quick_blue/example/build/macos/Build/Products/Release/Runner.app "$asset"
+          ditto -c -k --sequesterRsrc --keepParent quick_blue/example/build/macos/Build/Products/Release/quick_blue_example.app "$asset"
           shasum -a 256 "$asset" > "$asset.sha256"
           gh release upload "$RELEASE_TAG" "$asset" "$asset.sha256" --repo "$GITHUB_REPOSITORY" --clobber
 

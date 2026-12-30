@@ -67,6 +67,12 @@ class PublishTests(unittest.TestCase):
                 self.assertEqual(calls, [])
 
 
+    def test_dev_dependency_does_not_cover_runtime_pin(self):
+        result, calls = self.fixture(('quick_blue_core', 'dependencies:', 'dev_dependencies:'))
+        self.assertEqual(65, result.returncode)
+        self.assertIn('quick_blue_platform_interface', result.stderr)
+        self.assertEqual([], calls)
+
     def test_facade_dependency_membership(self):
         for dependency in PACKAGES[:-1]:
             for replacement in ("", f"  {dependency}: ^1.2.3\n  {dependency}: ^9.0.0"):

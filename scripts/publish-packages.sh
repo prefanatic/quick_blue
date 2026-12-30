@@ -42,7 +42,11 @@ package_version() {
 
 dependency_matches() {
   local lines
-  lines="$(sed -n "s/^  $2: //p" "$repo_root/$1/pubspec.yaml")"
+  # Only a runtime dependency satisfies the federated package contract.
+  lines="$(awk -v key="$2" '
+    /^[^[:space:]#]/ { runtime = ($0 ~ /^dependencies:[[:space:]]*(#.*)?$/) }
+    runtime && index($0, "  " key ": ") == 1 { print substr($0, length(key) + 5) }
+  ' "$repo_root/$1/pubspec.yaml")"
   [[ "$lines" == "$expected_constraint" ]]
 }
 
