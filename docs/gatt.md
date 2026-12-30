@@ -156,6 +156,14 @@ final resumed = values.listen((value) => print('resumed: ${value.length} bytes')
 await resumed.cancel();
 ```
 
+Dart caches up to 1,024 UUID spellings per isolate for characteristic
+routing. Spellings longer than 64 UTF-16 code units bypass the cache.
+Eviction can require a fresh normalization. Existing subscriptions still
+match the same UUIDs. To measure local retention, compile
+`quick_blue_platform_interface/benchmark/uuid_retention.dart` with
+`dart compile exe` on Linux and pass a distinct key count such as
+`50000` and an optional repeated working set size such as `64`.
+
 There is no cached-value replay guarantee, and getter results are not guaranteed
 to have stable object identity. A fresh getter obtained after cancellation works
 alongside the retained old stream: when both are listened to, both receive matching
