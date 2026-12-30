@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart';
 
@@ -23,6 +24,8 @@ class QuickBlueAndroid extends QuickBluePlatform {
       .where(_matchesActiveServiceDataFilter);
   late final Stream<messages.PlatformMtuChange> _mtuChangedEvents = messages
       .mtuChanged();
+  late final _socketEvents = messages.l2CapSocketEvents();
+  final _socketDevices = <String>{};
   final _pendingMtuRequests = <String, Future<int>>{};
 
   /// Devices whose latest connection event is a disconnect.
@@ -35,17 +38,25 @@ class QuickBlueAndroid extends QuickBluePlatform {
   Future<bool> _isLinkLost(String deviceId, int nativeStatus) async {
     if (_lostLinks.contains(deviceId)) return true;
     if (!_linkLossGattStatuses.contains(nativeStatus)) return false;
+    final disconnected = Completer<bool>();
+    final subscription = connectionStateStream
+        .where(
+          (event) =>
+              event.deviceId == deviceId &&
+              event.state == BlueConnectionState.disconnected,
+        )
+        .take(1)
+        .listen(
+          (_) => disconnected.complete(true),
+          onError: disconnected.completeError,
+        );
     try {
-      await connectionStateStream
-          .firstWhere(
-            (event) =>
-                event.deviceId == deviceId &&
-                event.state == BlueConnectionState.disconnected,
-          )
-          .timeout(_linkLossObservationBound);
-      return true;
-    } on TimeoutException {
-      return false;
+      return await disconnected.future.timeout(
+        _linkLossObservationBound,
+        onTimeout: () => false,
+      );
+    } finally {
+      await subscription.cancel();
     }
   }
 
@@ -218,15 +229,27 @@ class QuickBlueAndroid extends QuickBluePlatform {
   Future<BleL2capSocket> openL2cap(String deviceId, int psm) async {
     _ensureInitialized();
 
-    await _api.openL2cap(deviceId, psm);
-
-    return BleL2capSocket(
-      sink: _L2capSink(api: _api, deviceId: deviceId),
-      stream: messages
-          .l2CapSocketEvents()
-          .where((event) => event.deviceId == deviceId)
-          .map(_l2capEventFromPlatformEvent),
+    if (!_socketDevices.add(deviceId)) {
+      throw QuickBlueException(
+        code: QuickBlueErrorCode.deviceBusy,
+        operation: 'openL2cap',
+        deviceId: deviceId,
+        message: 'An L2CAP socket already owns this device.',
+      );
+    }
+    final sink = _L2capSink(
+      _api,
+      deviceId,
+      _socketEvents,
+      () => _socketDevices.remove(deviceId),
     );
+    try {
+      await _api.openL2cap(deviceId, psm);
+      return BleL2capSocket(sink: sink, stream: sink.events.stream);
+    } catch (_) {
+      sink.dispose();
+      rethrow;
+    }
   }
 
   @override
@@ -291,12 +314,32 @@ class QuickBlueAndroid extends QuickBluePlatform {
     final subscription = _mtuChangedEvents
         .where((change) => change.deviceId == deviceId)
         .listen(
-          (change) => result.complete(change.mtu),
-          onError: result.completeError,
+          (change) {
+            if (!result.isCompleted) result.complete(change.mtu);
+          },
+          onError: (Object error, StackTrace stack) {
+            if (error case PlatformException(
+              details: final Map<Object?, Object?> details,
+            )) {
+              final target = details['deviceId'];
+              if (target != null && target != deviceId) return;
+              if (error.code == 'MtuError') {
+                error = PlatformException(
+                  code: error.code,
+                  message: error.message,
+                  details: details['status'],
+                );
+              }
+            }
+            if (!result.isCompleted) result.completeError(error, stack);
+          },
         );
     try {
-      await _api.requestMtu(deviceId, expectedMtu);
-      return await result.future;
+      final replies = await Future.wait<int>([
+        _api.requestMtu(deviceId, expectedMtu).then((_) => expectedMtu),
+        result.future,
+      ], eagerError: true);
+      return replies.last;
     } finally {
       await subscription.cancel();
     }
@@ -425,7 +468,11 @@ Future<T> _runGattOperation<T>({
     }
     final nativeStatus = status.toInt();
     final securityReason = _androidSecurityReason(nativeStatus);
-    if (securityReason != null) {
+    // ATT authorization and link timeouts share status 8.
+    final linkLost =
+        (securityReason == null || nativeStatus == 8) &&
+        await isLinkLost(deviceId, nativeStatus);
+    if (securityReason != null && !linkLost) {
       Error.throwWithStackTrace(
         QuickBlueSecurityException(
           reason: securityReason,
@@ -442,7 +489,6 @@ Future<T> _runGattOperation<T>({
         stackTrace,
       );
     }
-    final linkLost = await isLinkLost(deviceId, nativeStatus);
     Error.throwWithStackTrace(
       QuickBlueGattException(
         status: nativeStatus,
@@ -612,21 +658,75 @@ BleL2CapSocketEvent _l2capEventFromPlatformEvent(
 }
 
 class _L2capSink implements EventSink<Uint8List> {
-  _L2capSink({required this.api, required this.deviceId});
+  _L2capSink(
+    this.api,
+    this.deviceId,
+    Stream<messages.PlatformL2CapSocketEvent> source,
+    this.release,
+  ) {
+    events.onCancel = () {
+      _cancelled = true;
+    };
+    subscription = source
+        .where((event) => event.deviceId == deviceId)
+        .map(_l2capEventFromPlatformEvent)
+        .listen(
+          (event) {
+            events.add(event);
+            if (event is BleL2CapSocketEventClosed) dispose();
+          },
+          onError: _error,
+          onDone: dispose,
+        );
+  }
 
   final messages.QuickBlueApi api;
   final String deviceId;
+  final void Function() release;
+  final events = StreamController<BleL2CapSocketEvent>();
+  late final StreamSubscription<BleL2CapSocketEvent> subscription;
+  bool _cancelled = false;
+  bool _closing = false;
 
-  @override
-  void add(Uint8List event) {
-    api.writeL2cap(deviceId, event);
+  void _error(Object error, StackTrace stack) {
+    if (events.isClosed || _cancelled) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'quick_blue',
+        ),
+      );
+    } else {
+      events.addError(error, stack);
+    }
+  }
+
+  void dispose() {
+    if (events.isClosed) return;
+    release();
+    subscription.cancel().catchError(_error);
+    events.close().catchError(_error);
   }
 
   @override
-  void addError(Object error, [StackTrace? stackTrace]) {}
+  void add(Uint8List event) {
+    if (_closing || events.isClosed) throw StateError('Socket is closed.');
+    api.writeL2cap(deviceId, event).catchError(_error);
+  }
 
   @override
-  Future<void> close() async {}
+  void addError(Object error, [StackTrace? stackTrace]) {
+    if (_closing || events.isClosed) throw StateError('Socket is closed.');
+    events.addError(error, stackTrace);
+  }
+
+  @override
+  void close() {
+    if (_closing || events.isClosed) return;
+    _closing = true;
+    api.closeL2cap(deviceId).catchError(_error).whenComplete(dispose);
+  }
 }
 
 class _FlutterApi extends messages.QuickBlueFlutterApi {
@@ -638,7 +738,12 @@ class _FlutterApi extends messages.QuickBlueFlutterApi {
   void onCharacteristicValueChanged(
     messages.PlatformCharacteristicValueChanged valueChanged,
   ) {
-    _handleCharacteristicValueChanged(platform, valueChanged);
+    platform.handleCharacteristicValueChanged(
+      valueChanged.deviceId,
+      valueChanged.serviceUuid,
+      valueChanged.characteristicId,
+      valueChanged.value,
+    );
   }
 
   @override
@@ -675,18 +780,6 @@ class _FlutterApi extends messages.QuickBlueFlutterApi {
   }
 }
 
-void _handleCharacteristicValueChanged(
-  QuickBluePlatform platform,
-  messages.PlatformCharacteristicValueChanged valueChanged,
-) {
-  platform.handleCharacteristicValueChanged(
-    valueChanged.deviceId,
-    valueChanged.serviceUuid,
-    valueChanged.characteristicId,
-    valueChanged.value,
-  );
-}
-
 BluetoothBondStateChange _bondStateChangeFromPlatform(
   messages.PlatformBondStateChange stateChange,
 ) {
@@ -705,7 +798,7 @@ void _handleConnectionStateChange(
   if (state == null) return;
 
   final nativeStatus = stateChange.nativeStatus;
-  final securityReason = nativeStatus == null
+  final securityReason = nativeStatus == null || nativeStatus == 8
       ? null
       : _androidSecurityReason(nativeStatus);
   final error = securityReason == null
@@ -713,6 +806,9 @@ void _handleConnectionStateChange(
             ? null
             : QuickBlueGattException(
                 status: nativeStatus,
+                failureReason: nativeStatus == 8
+                    ? QuickBlueFailureReason.remoteDisconnected
+                    : null,
                 operation: 'connection',
                 deviceId: stateChange.deviceId,
                 message: 'Connection failed with GATT status $nativeStatus.',

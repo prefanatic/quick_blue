@@ -70,6 +70,9 @@ open before returning the socket, and Linux emits its open event before returnin
 a broadcast stream, so a later listener may not see that event. This API does not
 provide a uniform replayed ready-state contract. Test send timing on your target.
 
+On Android, [local close drains queued writes](android.md#l2cap-sockets)
+with a 15-second deadline. Keep the stream listener until completion.
+
 ## Darwin bridge lifecycle
 
 Darwin installs its event listener before submitting the host open request.

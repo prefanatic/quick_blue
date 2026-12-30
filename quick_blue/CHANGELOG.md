@@ -1,9 +1,14 @@
 ## Unreleased
 
-- Route connection events to waiting operations by device.
-
+- Drain Android L2CAP writes on local close with a 15-second deadline.
+  Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
+- Route connection events to waiting operations by device.
+- On Android, surface discovery failures, retire stalled GATT queues and isolate
+  detached clients. Restore notification state on failure, handle batched scans
+  and missing adapters, expand short companion UUIDs, and fix connection,
+  security, MTU and L2CAP stream lifetimes.
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
