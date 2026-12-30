@@ -54,6 +54,7 @@ void main() {
     'eintr',
     'eagain',
     'burst-eintr',
+    'progress-resets-retries',
     'burst-einval',
   ]) {
     test('$scenario sends exact bytes and closes once', () async {
@@ -66,6 +67,13 @@ void main() {
         native.sendResults = [
           (7, 0),
           ...List.filled(17, (-1, L2capErrno.eintr)),
+        ];
+      }
+      if (scenario == 'progress-resets-retries') {
+        native.sendResults = [
+          ...List.filled(7, (-1, L2capErrno.eintr)),
+          (7, 0),
+          ...List.filled(7, (-1, L2capErrno.eintr)),
         ];
       }
       if (scenario == 'burst-einval') {
@@ -84,6 +92,7 @@ void main() {
       final heartbeat = Timer.periodic(const Duration(milliseconds: 5), (_) {
         ticks++;
       });
+      final openedAllocations = allocator.allocations;
       final watch = Stopwatch()..start();
       try {
         socket.sink.add(payload);
@@ -95,6 +104,9 @@ void main() {
         }
         if (scenario.startsWith('burst-')) {
           expect(native.recvCalls, greaterThan(0));
+        }
+        if (scenario == 'progress-resets-retries') {
+          expect(allocator.allocations - openedAllocations, 1);
         }
         if (scenario == 'success') expect(native.sendCalls, 3);
         socket.sink.close();
@@ -159,6 +171,11 @@ void main() {
   });
   for (final error in [32, 104, 108, 5]) {
     test('send errno $error closes with typed error and frees frame', () async {
+      final failures = <LogRecord>[];
+      final logs = Logger('characterization').onRecord
+          .where((record) => record.level >= Level.SEVERE)
+          .listen(failures.add);
+      addTearDown(logs.cancel);
       native.persistentSend = (-1, error);
       final socket = await channel().open().timeout(deadline);
       final events = <BleL2CapSocketEvent>[];
@@ -167,6 +184,9 @@ void main() {
         socket.sink.add(Uint8List.fromList([1, 2]));
         await until(() => events.any((e) => e is BleL2CapSocketEventClosed));
         expect(events.whereType<BleL2CapSocketEventError>(), hasLength(1));
+        if (classifySendErrno(error) == L2capSendOutcome.closed) {
+          expect(failures, isEmpty);
+        }
         expect(native.closeCalls, 1);
         balanced();
       } finally {

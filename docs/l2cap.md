@@ -119,7 +119,9 @@ receive calls across 17 turns. Further reads wait for the next poll, as do
 eight consecutive interruptions, an interrupted final read or EAGAIN.
 Closing the socket cancels any queued continuation. After eight send attempts on
 the same chunk with EINTR or initial EINVAL, the channel releases the temporary
-write buffer and waits 20 ms before resuming at the same offset. This keeps
+write buffer and waits 20 ms before resuming at the same offset. Successful
+progress resets the retry count. If the peer closes during a write, the
+channel reports the socket error and stops draining the cleared queue. This keeps
 timers and explicit close responsive under sustained retries. The retry count
 across turns remains unbounded, so close the sink if the peer stalls.[^source4]
 The [scripted socket tests](testing.md#linux-l2cap-syscall-characterization)

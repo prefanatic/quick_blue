@@ -403,6 +403,8 @@ class L2capChannel {
       while (_pendingWrites.isNotEmpty && !_closed) {
         final frame = _pendingWrites.first;
         final completed = _sendFrame(frame);
+        // A peer close clears the queue while sending the current frame.
+        if (_closed) return;
         if (completed) {
           _pendingWrites.removeFirst();
         } else {
@@ -426,6 +428,7 @@ class L2capChannel {
     if (frame.offset >= frame.data.length) {
       return true;
     }
+    var attempts = 0;
 
     final ptr = _allocator<ffi.Uint8>(frame.data.length);
     try {
@@ -438,14 +441,15 @@ class L2capChannel {
           remaining: remaining,
           chunkLimit: _peerTransmitMtu,
         );
-        for (var attempt = 0; ; attempt++) {
-          if (attempt == _sendAttemptsPerChunk) {
+        while (true) {
+          if (attempts++ == _sendAttemptsPerChunk) {
             // Reuse the backpressure delay and release the temporary buffer.
             frame.offset = offset;
             return false;
           }
           final written = libc.send(_fd!, chunkPtr, chunkLength, 0);
           if (written > 0) {
+            attempts = 0;
             offset += written;
             break;
           }
