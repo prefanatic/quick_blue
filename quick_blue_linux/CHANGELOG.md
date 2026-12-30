@@ -2,6 +2,7 @@
 
 - Map BlueZ authorization failures into cross-platform security recovery.
 - Apply service-data UUID and payload-prefix filters to scan results.
+- Clear resolved Linux GATT targets by device without scanning other peers.
 - Share BlueZ connections across Flutter engines using serialized per-engine
   D-Bus memberships, and disconnect physically only after the final client.
 
