@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add `compileServiceDataFilter` to reuse the UUID prefix index across scan results.
+
 - Emit one error followed by done after terminal notification setup failure,
   without requiring consumer cancellation. Preserve pending-setup claim cleanup
   and shared notification ownership; no native abort or setup deadline is added.

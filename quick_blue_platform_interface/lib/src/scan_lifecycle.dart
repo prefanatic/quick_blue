@@ -91,10 +91,7 @@ class ScanLifecycleCoordinator {
     _ScanConfiguration configuration,
     Set<String> seenDeviceIds,
   ) {
-    if (!matchesServiceDataFilter(
-      configuration.scanFilter.serviceData,
-      result.serviceData,
-    )) {
+    if (!configuration.matchesServiceData(result)) {
       return false;
     }
 
@@ -175,11 +172,9 @@ class ScanLifecycleCoordinator {
 }
 
 class _ScanConfiguration {
-  const _ScanConfiguration({
-    required this.scanFilter,
-    required this.scanOptions,
-  });
+  _ScanConfiguration({required this.scanFilter, required this.scanOptions});
 
+  late final matchesServiceData = compileServiceDataFilter(scanFilter);
   final ScanFilter scanFilter;
   final ScanOptions scanOptions;
 

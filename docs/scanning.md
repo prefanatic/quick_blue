@@ -4,7 +4,7 @@ title: "Scan results and filters"
 description: "Own scanning through subscriptions and select portable or native scan controls."
 tags: ["scan", "filters"]
 
-sources: [{"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/scan_lifecycle.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/models.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/quick_blue_platform_scan_test.dart"}, {"id": "source4", "resource": "../quick_blue_linux/lib/quick_blue_linux.dart"}]
+sources: [{"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/scan_lifecycle.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/models.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/quick_blue_platform_scan_test.dart"}, {"id": "source4", "resource": "../quick_blue_linux/lib/quick_blue_linux.dart"}, {"id": "matcher", "resource": "../quick_blue_platform_interface/lib/src/scan_filter.dart"}, {"id": "benchmark", "resource": "../quick_blue_platform_interface/benchmark/scan_service_data.dart"}]
 ---
 
 # Scan results and filters
@@ -41,6 +41,19 @@ await subscription.cancel();
 Service-data values match payload prefixes; an empty value matches any data for
 that UUID. Multiple service-data entries use OR semantics. Service-data filtering
 is distinct from filtering the advertised service UUID list.
+
+Managed scans and Android, Darwin, Linux and Windows scan implementations
+index service-data prefixes by UUID once per filter configuration. Equivalent
+UUID spellings can supply different prefixes. Any one of them can match.
+Platform implementers can reuse `compileServiceDataFilter(scanFilter)` as a
+predicate over `BlueScanResult` events for the lifetime of a scan.[^matcher]
+
+The [scan benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/scan_service_data.dart)
+times managed filtering of 10,000 synthetic results, including subscription
+setup and teardown. It excludes radio latency and native decoding.[^benchmark]
+
+[^matcher]: Service-data matcher implementation.
+[^benchmark]: Dart scan lifecycle benchmark and reproduction commands.
 
 ## Ownership and native options
 
