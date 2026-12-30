@@ -171,6 +171,81 @@ void main() {
     },
   );
 
+  test(
+    'cold lookup selects the first exact UUID and reports dashed IDs',
+    () async {
+      final other = _Characteristic(uuid: '2a18');
+      final duplicate = _Characteristic()..readData = [9];
+      addTearDown(other.properties.close);
+      addTearDown(duplicate.properties.close);
+      f.device.gattServices = [
+        _Service([other, f.characteristic, duplicate]),
+      ];
+      final value = await f.session.readCharacteristicValue(
+        f.device.address,
+        '0000180F',
+        '00002A19-0000-1000-8000-00805F9B34FB',
+      );
+      expect(value, [1, 2]);
+      expect(other.reads, 0);
+      expect(duplicate.reads, 0);
+      expect(f.values.single.$2, '0000180f-0000-1000-8000-00805f9b34fb');
+      expect(f.values.single.$3, '00002a19-0000-1000-8000-00805f9b34fb');
+    },
+  );
+
+  test(
+    'invalid UUIDs retain length validation and lookup error order',
+    () async {
+      for (final (service, id) in [
+        ('+000180F', '2A19'),
+        ('oops', 'oops'),
+        ('180f', '+0002A19'),
+        ('180f', 'oops'),
+      ]) {
+        await expectLater(
+          f.session.readCharacteristicValue(f.device.address, service, id),
+          throwsA(
+            isA<QuickBlueException>()
+                .having((e) => e.code, 'code', QuickBlueErrorCode.notFound)
+                .having((e) => e.serviceId, 'service', service)
+                .having(
+                  (e) => e.characteristicId,
+                  'characteristic',
+                  service == '180f' ? id : null,
+                ),
+          ),
+        );
+      }
+      await expectLater(
+        f.session.readCharacteristicValue(f.device.address, 'oops', '123'),
+        throwsArgumentError,
+      );
+      expect(f.characteristic.reads, 0);
+    },
+  );
+
+  test('clear while a cold read awaits services prevents native IO', () async {
+    f.device.servicesResolved = false;
+    final pending = expectLater(
+      f.read(),
+      throwsA(
+        isA<QuickBlueException>().having(
+          (e) => e.code,
+          'code',
+          QuickBlueErrorCode.cancelled,
+        ),
+      ),
+    );
+    await pumpEventQueue();
+    expect(f.device.properties.hasListener, isTrue);
+    await f.session.clearDevice(f.device.address);
+    await pending;
+    expect(f.characteristic.reads, 0);
+    f.device.servicesResolved = true;
+    expect(await f.read(), [1, 2]);
+  });
+
   test('UUID aliases reuse resolution until explicitly cleared', () async {
     await f.read();
     final replacement = _Characteristic()..readData = [7];

@@ -4,6 +4,7 @@
 - Apply service-data UUID and payload-prefix filters to scan results.
 - Share BlueZ connections across Flutter engines using serialized per-engine
   D-Bus memberships, and disconnect physically only after the final client.
+- Skip repeated UUID formatting on uncached GATT lookups.
 
 ## 0.5.0 - 2026-07-10
 
