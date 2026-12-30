@@ -49,6 +49,7 @@
 - Track native notification claims independently of replaceable property watches
   and characteristic caches. Pending reconfiguration cannot skip disconnect's
   queued release or stop another client's or newer generation's claim.
+- Compare advertised BlueZ service UUIDs directly during Linux scanning.
 - Retain the exact discovery adapter after failed StopDiscovery. Serialize scan
   start/stop/shutdown; release the preceding scan before starting a replacement.
 

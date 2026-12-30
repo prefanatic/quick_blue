@@ -73,6 +73,13 @@ scan. Service-filter absence in an advertisement can legitimately exclude a
 device that has that GATT service after connecting. Scan-only mode never pairs
 or connects. Canceling its subscription stops this client's scan ownership.
 
+Linux compiles service UUID filters once per scan and compares each updated
+BlueZ UUID list directly. Returned service IDs remain lowercase dashed strings.
+To measure local filtering, run `dart compile exe
+quick_blue_linux/benchmark/scan_uuid.dart -o /tmp/scan-uuid` at the workspace
+root, then run `/tmp/scan-uuid`. Its synthetic updates exclude D-Bus decoding
+and radio work.
+
 Construct `QuickBlueLinux(adapterAddress: '02:00:00:00:00:01')` and register
 that instance with `QuickBluePlatform.instance = platform` (import the platform
 interface as well as core and Linux); the address is a

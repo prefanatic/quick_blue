@@ -40,7 +40,8 @@ class LinuxScanSession {
     'ServiceData',
     'UUIDs',
   };
-  Set<String> _activeScanServiceUuids = const <String>{};
+  static final _nonHexDigit = RegExp('[^0-9a-f-]');
+  bool Function(BlueZUUID)? _matchesServiceUuid;
   Map<String, Uint8List>? _activeScanServiceData;
   Map<int, Uint8List>? _activeScanManufacturerData;
   int? _activeScanRssi;
@@ -66,14 +67,16 @@ class LinuxScanSession {
     ScanFilter scanFilter,
     ScanOptions scanOptions,
   ) async {
-    _activeScanServiceUuids = scanFilter.serviceUuids
+    final serviceUuids = scanFilter.serviceUuids
         .map(canonicalizeUuid)
-        .toSet();
+        .map(canonicalToDashed)
+        .toList(growable: false);
+    _matchesServiceUuid = _serviceMatcher(serviceUuids);
     _activeScanServiceData = scanFilter.serviceData;
     _activeScanManufacturerData = scanFilter.manufacturerData;
     _activeScanRssi = scanFilter.rssi ?? scanOptions.linux.rssi;
     _activeScanOptions = scanOptions.linux;
-    await _setDiscoveryFilter(adapter, scanFilter, scanOptions);
+    await _setDiscoveryFilter(adapter, scanFilter, scanOptions, serviceUuids);
     await adapter.startDiscovery();
     _isScanning = true;
   }
@@ -83,7 +86,7 @@ class LinuxScanSession {
 
     if (adapter == null) {
       await _clearScanDevicePropertySubscriptions();
-      _activeScanServiceUuids = const <String>{};
+      _matchesServiceUuid = null;
       _activeScanServiceData = null;
       _activeScanManufacturerData = null;
       _activeScanRssi = null;
@@ -94,7 +97,7 @@ class LinuxScanSession {
       await adapter.stopDiscovery();
     } finally {
       await _clearScanDevicePropertySubscriptions();
-      _activeScanServiceUuids = const <String>{};
+      _matchesServiceUuid = null;
       _activeScanServiceData = null;
       _activeScanManufacturerData = null;
       _activeScanRssi = null;
@@ -155,7 +158,7 @@ class LinuxScanSession {
       manufacturerData: manufacturerData.payload,
       rssi: device.rssi,
       serviceUuids: device.uuids
-          .map((uuid) => formatUuid(uuid))
+          .map((uuid) => uuid.toString())
           .toList(growable: false),
       serviceData: device.serviceData.map(
         (uuid, value) => MapEntry(formatUuid(uuid), Uint8List.fromList(value)),
@@ -194,12 +197,8 @@ class LinuxScanSession {
     BlueZAdapter adapter,
     ScanFilter scanFilter,
     ScanOptions scanOptions,
+    List<String> serviceUuids,
   ) {
-    final serviceUuids = scanFilter.serviceUuids
-        .map(canonicalizeUuid)
-        .map(canonicalToDashed)
-        .toList(growable: false);
-
     final linuxOptions = scanOptions.linux;
     return adapter.setDiscoveryFilter(
       uuids: serviceUuids.isEmpty ? null : serviceUuids,
@@ -213,14 +212,26 @@ class LinuxScanSession {
     );
   }
 
+  // Keep the native filter unchanged. Non-hex entries cannot match locally,
+  // so a nonempty filter with no valid UUIDs still rejects every device.
+  static bool Function(BlueZUUID)? _serviceMatcher(List<String> serviceUuids) {
+    if (serviceUuids.isEmpty) return null;
+    final filters = {
+      for (final uuid in serviceUuids)
+        if (!_nonHexDigit.hasMatch(uuid)) BlueZUUID.fromString(uuid),
+    };
+    if (filters.length == 1) {
+      // Avoid hashing all 16 bytes per UUID for a single target.
+      final target = filters.single;
+      return (uuid) => uuid == target;
+    }
+    return filters.contains;
+  }
+
   bool _matchesScanFilter(BlueZDevice device) {
-    if (_activeScanServiceUuids.isNotEmpty) {
-      final matchesService = device.uuids
-          .map(bluezUuidToCanonical)
-          .any(_activeScanServiceUuids.contains);
-      if (!matchesService) {
-        return false;
-      }
+    final matches = _matchesServiceUuid;
+    if (matches != null && !device.uuids.any(matches)) {
+      return false;
     }
 
     final manufacturerData = _activeScanManufacturerData;
