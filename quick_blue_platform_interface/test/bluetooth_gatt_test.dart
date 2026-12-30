@@ -39,6 +39,91 @@ void main() {
     expect(gatt.isValid, isTrue);
   });
 
+  test(
+    'indexed lookups preserve aliases, duplicate order and validity',
+    () async {
+      const fullService = '0000180A-0000-1000-8000-00805F9B34FB';
+      const fullChar = '00002A29-0000-1000-8000-00805F9B34FB';
+      final platform = FakeQuickBluePlatform(
+        discoveredServices: [
+          BluetoothService(
+            deviceId: 'device-a',
+            uuid: '180a',
+            characteristics: ['2a29', '2a24'],
+          ),
+          BluetoothService(
+            deviceId: 'device-a',
+            uuid: fullService,
+            characteristics: [fullChar, '2a25'],
+          ),
+          BluetoothService(
+            deviceId: 'device-a',
+            uuid: 'other',
+            characteristics: ['2a29'],
+          ),
+        ],
+      );
+      addTearDown(platform.dispose);
+      final gatt = await platform.device('device-a').discoverGatt();
+      for (var pass = 0; pass < 2; pass++) {
+        expect(
+          gatt.characteristicInfo('2A24', service: fullService).uuid,
+          '2a24',
+        );
+        expect(gatt.characteristicInfo('2A25', service: '180a').uuid, '2a25');
+        expect(gatt.hasCharacteristic('2a25', service: 'other'), isFalse);
+        expect(
+          gatt.characteristicInfo(fullChar, service: 'other').uuid,
+          '2a29',
+        );
+        for (final service in [null, '180A']) {
+          expect(
+            () => gatt.characteristicInfo('2a29', service: service),
+            throwsA(
+              isA<QuickBlueException>()
+                  .having((e) => e.code, 'code', QuickBlueErrorCode.ambiguous)
+                  .having(
+                    (e) => e.details,
+                    'services',
+                    service == null
+                        ? '180a, $fullService, other'
+                        : '180a, $fullService',
+                  ),
+            ),
+          );
+        }
+      }
+      platform.handleGattServicesChanged('device-a');
+      expect(
+        () => gatt.hasCharacteristic('2a24', service: '180a'),
+        throwsA(
+          isA<QuickBlueException>().having(
+            (e) => e.code,
+            'code',
+            QuickBlueErrorCode.invalidState,
+          ),
+        ),
+      );
+    },
+  );
+
+  test('an opaque identifier cannot alias a normalized UUID key', () async {
+    const opaque = '{012345678901234567890123456789}';
+    final platform = FakeQuickBluePlatform(
+      discoveredServices: [
+        BluetoothService(
+          deviceId: 'device-a',
+          uuid: 'service',
+          characteristics: [opaque],
+        ),
+      ],
+    );
+    addTearDown(platform.dispose);
+    final gatt = await platform.device('device-a').discoverGatt();
+    expect(gatt.hasCharacteristic(opaque), isTrue);
+    expect(gatt.hasCharacteristic('{$opaque}'), isFalse);
+  });
+
   test('service changes invalidate discovered GATT snapshots', () async {
     final platform = FakeQuickBluePlatform(
       discoveredServices: <BluetoothService>[
