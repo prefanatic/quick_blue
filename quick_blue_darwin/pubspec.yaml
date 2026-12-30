@@ -1,5 +1,6 @@
 name: quick_blue_darwin
 description: darwin implementation of the quick_blue plugin.
+publish_to: none
 version: 0.5.0
 homepage: https://github.com/prefanatic/quick_blue
 repository: https://github.com/prefanatic/quick_blue/tree/master/quick_blue_darwin

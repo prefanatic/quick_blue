@@ -17,4 +17,3 @@ and their cited implementation/tests. Before changing the repository, follow:
   [test inputs](docs/example-options.md): hardware profiles and scenario selection.
 
 Before releasing, follow [release metadata](docs/maintenance.md#release-metadata).
-Publication is a separate authorized manual action, not an ordinary contribution.
