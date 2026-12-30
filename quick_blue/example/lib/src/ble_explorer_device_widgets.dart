@@ -119,14 +119,15 @@ class _CheckboxRow extends StatelessWidget {
   });
 
   final bool value;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<bool>? onChanged;
   final String label;
 
   @override
   Widget build(BuildContext context) {
+    final change = onChanged;
     return InkWell(
       borderRadius: BorderRadius.circular(6),
-      onTap: () => onChanged(!value),
+      onTap: change == null ? null : () => change(!value),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -134,7 +135,9 @@ class _CheckboxRow extends StatelessWidget {
           children: [
             Checkbox(
               value: value,
-              onChanged: (nextValue) => onChanged(nextValue ?? false),
+              onChanged: change == null
+                  ? null
+                  : (nextValue) => change(nextValue ?? false),
               visualDensity: VisualDensity.compact,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
@@ -622,7 +625,7 @@ class _WriteOptions extends StatelessWidget {
         final compact = constraints.maxWidth < 320;
         final noResponse = _CheckboxRow(
           value: writeWithoutResponse,
-          onChanged: onWriteModeChanged ?? (_) {},
+          onChanged: onWriteModeChanged,
           label: 'No response',
         );
         final sendButton = FilledButton.tonalIcon(

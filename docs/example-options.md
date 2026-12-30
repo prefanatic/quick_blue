@@ -104,7 +104,12 @@ An empty identifier/UUID must be filled for targeted tests; see
 | --- | --- | --- |
 | `QUICK_BLUE_MULTI_ENGINE_CHARACTERISTIC_UUID` | String | `''` |
 | `QUICK_BLUE_MULTI_ENGINE_DEVICE_ID` | String | `''` |
+| `QUICK_BLUE_MULTI_ENGINE_NOTIFICATION_HEX` | String | `''` |
 | `QUICK_BLUE_MULTI_ENGINE_SERVICE_UUID` | String | `''` |
+
+The [iOS handoff case](testing.md#hardware-ble-smoke) requires a fixed,
+periodically notified payload. Set `QUICK_BLUE_MULTI_ENGINE_NOTIFICATION_HEX`
+to the expected bytes in hex, for example `A501`.
 
 ## Important interpretations
 
@@ -112,13 +117,26 @@ An empty identifier/UUID must be filled for targeted tests; see
   connect/read/service deadlines.
 - Smoke `CONNECT` / `READ` are strings: empty lets profile settings apply;
   explicit `false` disables that phase. Profile JSON overlays the named profile,
-  and explicit defines override profile values.
+  and explicit defines override profile values. Both built-in profiles use one
+  connection attempt unless overridden. Setting `QUICK_BLUE_SMOKE_MAX_CONNECT_ATTEMPTS=3`
+  explicitly overrides that limit even though three is also the unprofiled default.
+- Advertised service UUIDs, manufacturer bytes and a nonzero minimum RSSI require
+  advertisement evidence. An already-connected lookup has none, so it fails
+  those expectations. A scanned candidate that misses them counts as a failed
+  attempt even when no name or ID was supplied.
 - Empty smoke filters use the test/profile defaults. Manufacturer-data hex is a
   prefix, and names are case-insensitive regular expressions.
 - Write hex and UUIDs must describe a known safe test peripheral. Never enable
   writes simply to make a smoke test pass.
 - Benchmark sequence offset `-1` disables sequence checking; widths are 1, 2 or
   4 bytes. Write-without-response does not acknowledge application delivery.
+- Smoke and benchmark tests attach the current engine to system-connected
+  devices before GATT operations on Android, iOS, macOS and Windows. Linux
+  can access an existing BlueZ connection directly.
+- The UI and macOS switch tests require two distinct device IDs and a
+  pending first connection. Overlapping name patterns are allowed, including
+  in the two-device stress test. If the first connection finishes before selection
+  changes, reduce `QUICK_BLUE_SWITCH_DELAY_MILLISECONDS` and rerun.
 - Switch timeout defaults differ between UI and macOS suites; preserve the
   distinction rather than copying a single default to both.
 - `QUICK_BLUE_HIDE_TEST_WINDOW` and `QUICK_BLUE_WINDOWS_*` are shell/script

@@ -208,11 +208,15 @@ flutter test integration_test/ios_multi_engine_test.dart \
   -d IOS_DEVICE \
   --dart-define=QUICK_BLUE_MULTI_ENGINE_DEVICE_ID='DEVICE_UUID' \
   --dart-define=QUICK_BLUE_MULTI_ENGINE_SERVICE_UUID='SERVICE_UUID' \
-  --dart-define=QUICK_BLUE_MULTI_ENGINE_CHARACTERISTIC_UUID='CHARACTERISTIC_UUID'
+  --dart-define=QUICK_BLUE_MULTI_ENGINE_CHARACTERISTIC_UUID='CHARACTERISTIC_UUID' \
+  --dart-define=QUICK_BLUE_MULTI_ENGINE_NOTIFICATION_HEX='A501'
 ```
 
-The service and characteristic UUID defines are required by the notification
-handoff case and must identify a characteristic that supports notifications.
+For the iOS handoff test, copy the device UUID exactly as iOS reports it.
+Use a peripheral that periodically sends a fixed notification and replace
+`A501` with its payload in hex. After foreground disconnect and service
+discovery, the secondary engine listens for ten seconds without reading
+or enabling notifications again. The first value must match.
 
 Keep the device awake and grant Bluetooth permission to the example app. The
 tests fail rather than skipping when Bluetooth or the target peripheral is
