@@ -7,9 +7,8 @@ import 'package:logging/logging.dart';
 import 'connection_lease.dart';
 import 'connection_ownership.dart';
 
-/// Connection lease over the system D-Bus: a per-device well-known name per
-/// engine plus a device-scoped lock, so multiple Flutter engines (or processes)
-/// share one BlueZ connection with a defined last-client handoff.
+/// Engines in one process share a BlueZ connection using a per-device
+/// D-Bus lock and a separate name for each attached engine.
 @visibleForTesting
 class DbusConnectionLease
     implements
@@ -89,7 +88,7 @@ class DbusConnectionLease
     String deviceId,
     Future<void> Function() action,
   ) async {
-    final lockName = '${_clientNamePrefix(deviceId)}.Lock';
+    final lockName = '${connectionLeaseNamePrefix(deviceId, pid: pid)}.Lock';
     final deadline = DateTime.now().add(_lockTimeout);
     Object? primaryError;
     try {
@@ -137,9 +136,5 @@ class DbusConnectionLease
       pid: pid,
       uniqueName: _bus.uniqueName,
     );
-  }
-
-  static String _clientNamePrefix(String deviceId) {
-    return connectionLeaseNamePrefix(deviceId, pid: pid);
   }
 }

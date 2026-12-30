@@ -2,6 +2,8 @@
 
 - Drain Android L2CAP writes on local close with a 15-second deadline.
   Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
+- Prevent removed Linux devices from returning during detach and clean up
+  Windows notification writes that outlive their requesting engine.
 - Reject invalid Darwin L2CAP PSMs before touching the shared channel and
   serialize accessory session registration with invalidation.
 - Release completed reconnect waiters and prevent retired notification
@@ -18,12 +20,14 @@
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
-- Clean up Windows notification writes that outlive their requesting engine.
 - On Windows, return the requested read even during notifications, await radio
   state and enumerate system connections. Correct 128-bit advertisement UUIDs
   and validate manufacturer IDs. Retire stale connection attempts and GATT
   work, preserve access errors and allow notification retries after failure
   or service changes.
+- On Linux, keep L2CAP connection and I/O nonblocking, bound stalled retries,
+  and handle socket errors and small packet buffers. Track adapter and device
+  removal, cancel pending connections and reject stale GATT operations.
 
 - Classify Android GATT failures on a lost link. A read, write or notification
   update that fails after, or within one second before, the disconnect event

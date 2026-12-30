@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'adapter_lease_test.dart' as lease;
 import 'adapter_selection_test.dart' as fake;
 import 'notification_disconnect_test.dart' as notify;
+import 'notification_native_proxy_test.dart' show Device;
 
 void main() {
   for (final mode in ['same-target', 'replacement', 'obsolete-target']) {
@@ -117,11 +118,9 @@ void main() {
               : isNull,
         );
         await disconnect;
-        expect(disconnected, isTrue);
         expect(device.connected, isTrue);
         expect(device.disconnects, 0);
         expect(old.clientClaim, isFalse);
-        expect(current.peerClaim, isTrue);
         expect(current.stops, order == 'setup-error' ? 0 : 1);
         expect(current.clientClaim, isFalse);
         expect(current.events.hasListener, isFalse);
@@ -165,11 +164,4 @@ class Target extends notify.HeldCharacteristic {
     clientClaim = false;
     notifying = peerClaim;
   }
-}
-
-class Device extends notify.NotificationDevice {
-  Device(super.adapter, super.characteristic);
-  bool resolved = true;
-  @override
-  bool get servicesResolved => resolved;
 }

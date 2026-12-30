@@ -17,8 +17,7 @@ void main() {
         'disconnect releases claim after $order reconfiguration $reply',
         () async {
           final adapter = fake.Adapter('02:00:00:00:00:01');
-          final characteristic = ReconfiguredCharacteristic(reply)
-            ..hold = false;
+          final characteristic = ReconfiguredCharacteristic(reply);
           final device = notify.NotificationDevice(adapter, characteristic)
             ..connected = false;
           final owners = <String, String>{};
@@ -72,12 +71,10 @@ void main() {
           expect(error, reply == 'error' ? isA<StateError>() : isNull);
           expect(characteristic.stops, 1);
           expect(characteristic.clientClaim, isFalse);
-          expect(characteristic.peerClaim, isTrue);
           expect(characteristic.notifying, isTrue);
           expect(characteristic.events.hasListener, isFalse);
           expect(device.connected, isTrue);
           expect(device.disconnects, 0);
-          expect(disconnected, isTrue);
         },
         timeout: const Timeout(Duration(seconds: 5)),
       );

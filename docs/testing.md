@@ -353,19 +353,21 @@ loading BlueZ or opening a Bluetooth socket:
 
 The [channel tests](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/l2cap_channel_test.dart) cover exact
 bytes for success, partial sends, finite EINTR and EAGAIN, failed connect (including
-the eight-attempt EINTR limit), send/receive closure and allocation/fd cleanup.
+the eight-attempt EINTR limit), nonblocking connect completion and refusal,
+receive buffer growth during an MTU refresh, send/receive closure and allocation
+and fd cleanup.
 The `Libc`/`LibBluetooth` wrappers supply scripted calls. The counting
 allocator delegates to real zeroed allocations; fd counts describe fake ownership,
 not kernel descriptors.
 
 The [parent watchdog](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/l2cap_harness_test.dart) launches
 separate Dart processes for persistent first-chunk EINVAL, send/recv EINTR,
-always-readable receive and zero-byte send. It waits at most 15 seconds for the
-armed record, observes for 500 ms, then sends SIGKILL and waits at most five seconds
-for process exit/reaping. Cleanup also kills/reaps on assertion/startup failure.
-JSON records include the actual exit code, elapsed time, syscall/ownership counters,
-main-isolate heartbeat and an independent reporter-isolate heartbeat. Do not run
-the child runner directly: its non-yielding cases cannot be stopped by Dart timers.
+always-readable receive and zero-byte send. It waits at most 60 seconds for compilation and the
+armed record, then allows five seconds for a clean exit. A timeout fails the test.
+The parent sends SIGKILL and reaps the child if it stalls. Successful JSON
+records include the exit code, elapsed time, syscall and ownership counters,
+and main-isolate heartbeat. Use the parent to bound regressions that could
+prevent Dart timers from firing in the child.
 The pure-Dart tests locate the package or workspace Pub configuration for child
 processes, so the same watchdog runs in both workspace and isolated package checks.
 Standalone tests reuse their running Dart executable even when its SDK is absent
@@ -374,17 +376,16 @@ For a safely bounded single reproduction:
 
 ```sh
 (cd quick_blue_linux && flutter test test/l2cap_harness_test.dart \
-  --plain-name 'send-einval: watchdog termination is failure characterization' \
+  --plain-name 'send-einval: channel yields or terminates before watchdog' \
   --reporter expanded)
 ```
 
-The watchdog assertions characterize
-non-yielding send/receive loops, versus zero-send's responsive but non-completing
-retry loop. SIGKILL is **failure characterization, never successful operation or
-channel cleanup**: live allocations/fake fds in the last snapshot remain owned
-until process termination, which does not execute channel finalizers. These tests
-and the example build prove scripted control flow and compilation only, not a
-working L2CAP peripheral, real syscalls, MTU negotiation or native readiness.
+The watchdog requires one close and no remaining fake fds or allocations.
+Persistent send errors, zero-byte sends and interrupted receives must report
+one failure. An always-readable channel must deliver more than one poll's
+worth of packets and let a timer close the channel without an error.
+These tests and the example build verify scripted control flow and compilation.
+A working peripheral, real socket behavior and MTU negotiation need device tests.
 
 ## Report evidence, not assumptions
 
@@ -423,7 +424,7 @@ Delayed client StopNotify cleanup also serializes with clear/retry, including
 native stop failures, so a retired release cannot disable the retry claim.
 `test/notification_reconfiguration_test.dart` holds a second StartNotify through
 public disconnect, with AlreadyExists/success/error replies and both replacement
-orders; it asserts native claim release while a peer's claim and connection remain.
+orders. It verifies local claim release while the shared connection stays open.
 `test/notification_target_replacement_test.dart` replaces a characteristic with
 the same UUID after cache invalidation. Settled/held setup, setup failure and
 obsolete-target stop errors check actual current/old native ownership and public
@@ -434,9 +435,9 @@ retain stable ownership through local watch replacement.
 wrappers over a controlled D-Bus method boundary: same wrapper, fresh wrappers
 over one object, and recreated objects at one path. It checks the native claim
 at successful setup completion, confirmation after retirement, held confirmation
-and failure, stop errors with side effects, and public disconnect ordering while
-peer ownership remains. These are deterministic dispatch tests, not real bus or
-hardware verification.
+and failure, stop errors with side effects, and public disconnect ordering.
+These fixtures simulate a shared connection. They do not exercise an independent
+peer notification subscription, a live bus or hardware.
 `test/scan_session_test.dart` checks failed-stop retries against the original
 adapter and serialized old-stop/new-start, adapter replacement, pending-start/stop
 and duplicate-stop orderings. Shared interface

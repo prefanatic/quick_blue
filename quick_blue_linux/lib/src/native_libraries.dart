@@ -1,5 +1,7 @@
 import 'dart:ffi' as ffi;
 
+import 'package:ffi/ffi.dart';
+
 import '../generated_bindings.dart';
 
 ffi.DynamicLibrary _openFirstAvailable(List<String> candidates) {
@@ -21,6 +23,20 @@ typedef _FcntlDart = int Function(int, int, int);
 typedef _ErrnoLocationNative = ffi.Pointer<ffi.Int32> Function();
 typedef _ErrnoLocationDart = ffi.Pointer<ffi.Int32> Function();
 
+// Linux poll(2) uses unsigned long for nfds_t and short for both masks.
+final class _PollFd extends ffi.Struct {
+  @ffi.Int()
+  external int fd;
+  @ffi.Short()
+  external int events;
+  @ffi.Short()
+  external int revents;
+}
+
+typedef _PollNative =
+    ffi.Int Function(ffi.Pointer<_PollFd>, ffi.UnsignedLong, ffi.Int);
+typedef _PollDart = int Function(ffi.Pointer<_PollFd>, int, int);
+
 class Libc {
   Libc({ffi.DynamicLibrary? dynamicLibrary})
     : this._internal(
@@ -29,10 +45,28 @@ class Libc {
 
   Libc._internal(ffi.DynamicLibrary library)
     : _bindings = bluez_bindings(library),
+      _poll = library.lookupFunction<_PollNative, _PollDart>('poll'),
       _fcntl = library.lookupFunction<_FcntlNative, _FcntlDart>('fcntl'),
       _errnoLocation = _loadErrnoFunction(library);
   final bluez_bindings _bindings;
   final _FcntlDart _fcntl;
+  final _PollDart _poll;
+
+  /// Poll without blocking the isolate. A negative result is -errno.
+  int pollWritable(int fd) {
+    const pollOut = 0x0004;
+    final descriptor = calloc<_PollFd>();
+    try {
+      descriptor.ref
+        ..fd = fd
+        ..events = pollOut;
+      final result = _poll(descriptor, 1, 0);
+      return result < 0 ? -errno : result;
+    } finally {
+      calloc.free(descriptor);
+    }
+  }
+
   final _ErrnoLocationDart _errnoLocation;
 
   int socket(int domain, int type, int protocol) =>
@@ -70,16 +104,13 @@ class Libc {
   int get errno => _errnoLocation().value;
 
   static _ErrnoLocationDart _loadErrnoFunction(ffi.DynamicLibrary library) {
-    for (final symbol in ['__errno_location']) {
-      try {
-        return library.lookupFunction<_ErrnoLocationNative, _ErrnoLocationDart>(
-          symbol,
-        );
-      } catch (_) {
-        // Try next candidate.
-      }
+    try {
+      return library.lookupFunction<_ErrnoLocationNative, _ErrnoLocationDart>(
+        '__errno_location',
+      );
+    } catch (_) {
+      throw StateError('Unable to locate __errno_location symbol in libc');
     }
-    throw StateError('Unable to locate __errno_location symbol in libc');
   }
 }
 
