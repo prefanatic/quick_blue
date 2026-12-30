@@ -384,7 +384,11 @@ The watchdog checks that the main isolate continues ticking and that explicit
 close releases the fake descriptor and every tracked allocation. A responsive
 retry does not establish successful delivery. Finite send retries test exact
 bytes after partial progress, and a 300-packet receive burst tests delivery
-before EOF across multiple polls. These tests cover scripted control flow only.
+before EOF across two event-loop turns. Further tests check that close cancels
+a queued batch and interruptions do not trigger immediate polling. From
+`quick_blue_linux`, run `dart run benchmark/l2cap_receive.dart` for median time
+through EOF over five timed bursts after warm-up. The measurement includes
+the initial poll. These tests cover scripted control flow only.
 Real syscalls, MTU negotiation and peripheral behavior require separate proof.
 
 ## Report evidence, not assumptions

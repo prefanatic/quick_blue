@@ -29,7 +29,7 @@ class L2capChannel {
 
   static const int _pollIntervalMs = 20;
   // Leave room for bursts while guaranteeing a turn for timers and close.
-  static const int _receiveCallsPerPoll = 256;
+  static const int _receiveCallsPerTurn = 256;
   static const int _sendAttemptsPerChunk = 8;
 
   /// Maximum connect() attempts before giving up, including the retries after a
@@ -54,6 +54,7 @@ class L2capChannel {
   int? _peerTransmitMtu;
   bool _mtuRefreshPending;
   Timer? _pollTimer;
+  Timer? _receiveContinuation;
   late final StreamController<BleL2CapSocketEvent> _eventController =
       StreamController<BleL2CapSocketEvent>.broadcast();
   late final StreamController<Uint8List> _outgoingController =
@@ -311,6 +312,8 @@ class L2capChannel {
   }
 
   void _pollReadable(Timer timer) {
+    // A pending continuation already owns the next batch.
+    if (_receiveContinuation != null) return;
     if (_closed || _fd == null) {
       timer.cancel();
       return;
@@ -327,7 +330,7 @@ class L2capChannel {
     }
 
     receiveLoop:
-    for (var calls = 0; calls < _receiveCallsPerPoll && !_closed; calls++) {
+    for (var calls = 0; calls < _receiveCallsPerTurn && !_closed; calls++) {
       final received = libc.recv(fd, bufferPtr, _receiveCapacity, MSG_DONTWAIT);
       if (received > 0) {
         final data = Uint8List(received);
@@ -342,6 +345,14 @@ class L2capChannel {
         }
         if (_mtuRefreshPending && received == _receiveCapacity) {
           _refreshMtu(fd);
+        }
+        // Yield to the event loop without imposing a poll interval on
+        // productive bursts. An interrupted last read waits for the next poll.
+        if (calls + 1 == _receiveCallsPerTurn && !_closed) {
+          _receiveContinuation = Timer(Duration.zero, () {
+            _receiveContinuation = null;
+            _pollReadable(timer);
+          });
         }
         continue receiveLoop;
       }
@@ -471,6 +482,8 @@ class L2capChannel {
     }
     _closed = true;
     _pollTimer?.cancel();
+    _receiveContinuation?.cancel();
+    _receiveContinuation = null;
     final outgoingSubscription = _outgoingSubscription;
     if (outgoingSubscription != null) {
       _observeBackgroundOperation(

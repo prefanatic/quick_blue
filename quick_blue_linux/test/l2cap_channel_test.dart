@@ -175,9 +175,24 @@ void main() {
       }
     });
   }
-  test('receive burst drains across polls before EOF', () async {
+  final continuations = <Timer>[];
+  Future<BleL2capSocket> openTrackingContinuations() {
+    continuations.clear();
+    return runZoned(
+      () => channel().open(),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createTimer(zone, duration, callback);
+          if (duration == Duration.zero) continuations.add(timer);
+          return timer;
+        },
+      ),
+    ).timeout(deadline);
+  }
+
+  test('receive burst continues on the next turn before EOF', () async {
     native.recvResults = [...List.filled(300, (1, 0)), (0, 0)];
-    final socket = await channel().open().timeout(deadline);
+    final socket = await openTrackingContinuations();
     final events = <BleL2CapSocketEvent>[];
     int? callsAtFirstDelivery;
     final subscription = socket.stream.listen((event) {
@@ -189,12 +204,48 @@ void main() {
       expect(events.whereType<BleL2CapSocketEventData>(), hasLength(300));
       expect(callsAtFirstDelivery, 256);
       expect(native.recvCalls, 301);
+      expect(continuations, hasLength(1));
       balanced();
     } finally {
       socket.sink.close();
       await subscription.cancel().timeout(deadline);
     }
   });
+  test('closing on first delivery cancels the queued receive batch', () async {
+    native.persistentRecv = (1, 0);
+    final socket = await openTrackingContinuations();
+    final closed = Completer<void>();
+    final subscription = socket.stream.listen((event) {
+      if (event is BleL2CapSocketEventData && native.closeCalls == 0) {
+        socket.sink.close();
+      }
+      if (event is BleL2CapSocketEventClosed) closed.complete();
+    });
+    try {
+      await closed.future.timeout(deadline);
+      expect(continuations.single.isActive, isFalse);
+      expect(native.recvCalls, 256);
+      expect(native.closeCalls, 1);
+      balanced();
+    } finally {
+      socket.sink.close();
+      await subscription.cancel().timeout(deadline);
+    }
+  });
+
+  test('a full batch of interrupts waits for the next poll', () async {
+    native.recvResults = [...List.filled(256, (-1, L2capErrno.eintr)), (0, 0)];
+    final socket = await openTrackingContinuations();
+    try {
+      await socket.stream.drain<void>().timeout(deadline);
+      expect(continuations, isEmpty);
+      expect(native.recvCalls, 257);
+      balanced();
+    } finally {
+      socket.sink.close();
+    }
+  });
+
   for (final error in [0, 5]) {
     test(
       'recv data then ${error == 0 ? 'EOF' : 'fatal error'} cleans',
