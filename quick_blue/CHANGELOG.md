@@ -1,5 +1,11 @@
 ## Unreleased
 
+- Release completed reconnect waiters and prevent retired notification
+  requests from initiating security recovery.
+- Close notification streams on disconnect, release unused value routes and
+  retry timers, and allow recovery after synchronous connection errors.
+  Clarify ambiguous characteristic errors.
+
 - Classify Android GATT failures on a lost link. A read, write or notification
   update that fails after, or within one second before, the disconnect event
   carries `remoteDisconnected`; the wait applies to native statuses 8, 19 and

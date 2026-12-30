@@ -50,26 +50,7 @@ class ConnectionLifecycleCoordinator {
   bool isConnecting(String deviceId) =>
       _activeOperations[deviceId]?.kind == _ConnectionOperationKind.connect;
 
-  Future<void> connectDevice(String deviceId) async {
-    final generation = (_requestGenerations[deviceId] ?? 0) + 1;
-    _requestGenerations[deviceId] = generation;
-    final activeOperation = _activeOperations[deviceId];
-    if (activeOperation != null &&
-        (activeOperation.kind == _ConnectionOperationKind.disconnect ||
-            activeOperation.cancellation.isCancelled)) {
-      activeOperation.cancellation.cancel();
-      try {
-        await activeOperation.completed;
-      } on Object {
-        // The reconnect is authoritative even if the superseded disconnect
-        // fails or was abandoned by a caller-side timeout.
-      }
-    }
-
-    if (_requestGenerations[deviceId] != generation) {
-      throw _cancelledException(deviceId, 'connect');
-    }
-
+  Future<void> connectDevice(String deviceId) {
     return _runOperation(
       deviceId: deviceId,
       operationKind: _ConnectionOperationKind.connect,
@@ -82,18 +63,19 @@ class ConnectionLifecycleCoordinator {
 
   Future<void> _connectWhenAvailable(
     String deviceId,
-    _ConnectionOperationCancellation cancellation,
+    CancellationSignal cancellation,
   ) async {
+    final cancellationError = _cancelledException(
+      deviceId,
+      _ConnectionOperationKind.connect.name,
+    );
     const busyTimeout = Duration(seconds: 30);
     final stopwatch = Stopwatch()..start();
     while (true) {
       try {
-        await cancellation.untilCancelled(
+        await cancellation.race(
           connect(deviceId),
-          error: _cancelledException(
-            deviceId,
-            _ConnectionOperationKind.connect.name,
-          ),
+          cancellationError: () => cancellationError,
         );
         return;
       } on QuickBlueException catch (error) {
@@ -111,36 +93,15 @@ class ConnectionLifecycleCoordinator {
                 'to finish disconnecting.',
           );
         }
-        await cancellation.untilCancelled(
+        await cancellation.race(
           Future<void>.delayed(const Duration(milliseconds: 100)),
-          error: _cancelledException(
-            deviceId,
-            _ConnectionOperationKind.connect.name,
-          ),
+          cancellationError: () => cancellationError,
         );
       }
     }
   }
 
-  Future<void> disconnectDevice(String deviceId) async {
-    final generation = (_requestGenerations[deviceId] ?? 0) + 1;
-    _requestGenerations[deviceId] = generation;
-    final activeOperation = _activeOperations[deviceId];
-    if (activeOperation != null &&
-        (activeOperation.kind == _ConnectionOperationKind.connect ||
-            activeOperation.cancellation.isCancelled)) {
-      activeOperation.cancellation.cancel();
-      try {
-        await activeOperation.completed;
-      } on Object {
-        // The disconnect is authoritative even if the superseded connect fails.
-      }
-    }
-
-    if (_requestGenerations[deviceId] != generation) {
-      throw _cancelledException(deviceId, 'disconnect');
-    }
-
+  Future<void> disconnectDevice(String deviceId) {
     return _runOperation(
       deviceId: deviceId,
       operationKind: _ConnectionOperationKind.disconnect,
@@ -155,12 +116,25 @@ class ConnectionLifecycleCoordinator {
     required _ConnectionOperationKind operationKind,
     required BlueConnectionState targetState,
     required String failureMessage,
-    required Future<void> Function(
-      _ConnectionOperationCancellation cancellation,
-    )
-    operation,
-  }) {
+    required Future<void> Function(CancellationSignal cancellation) operation,
+  }) async {
+    final generation = (_requestGenerations[deviceId] ?? 0) + 1;
+    _requestGenerations[deviceId] = generation;
+    final previous = _activeOperations[deviceId];
+    if (previous != null &&
+        (previous.kind != operationKind || previous.cancellation.isCancelled)) {
+      previous.cancellation.cancel();
+      try {
+        await previous.completed;
+      } on Object {
+        // A superseded operation's failure does not prevent the next request.
+      }
+    }
+
     final operationName = operationKind.name;
+    if (_requestGenerations[deviceId] != generation) {
+      throw _cancelledException(deviceId, operationName);
+    }
     final observation = QuickBlueInstrumentation.startOperation(
       operationKind.observationKind,
       deviceId: deviceId,
@@ -202,10 +176,7 @@ class ConnectionLifecycleCoordinator {
     required _ConnectionOperation connectionOperation,
     required BlueConnectionState targetState,
     required String failureMessage,
-    required Future<void> Function(
-      _ConnectionOperationCancellation cancellation,
-    )
-    operation,
+    required Future<void> Function(CancellationSignal cancellation) operation,
   }) async {
     final operationName = connectionOperation.kind.name;
     final cancellation = connectionOperation.cancellation;
@@ -225,13 +196,13 @@ class ConnectionLifecycleCoordinator {
 
     try {
       final cancellationError = _cancelledException(deviceId, operationName);
-      await cancellation.untilCancelled(
+      await cancellation.race(
         operation(cancellation),
-        error: cancellationError,
+        cancellationError: () => cancellationError,
       );
-      final state = await cancellation.untilCancelled(
+      final state = await cancellation.race(
         stateCompleter.future,
-        error: cancellationError,
+        cancellationError: () => cancellationError,
       );
       if (state.status == BleStatus.failure) {
         if (state.error != null) {
@@ -298,21 +269,6 @@ class _ConnectionOperation {
   _ConnectionOperation(this.kind);
 
   final _ConnectionOperationKind kind;
-  final cancellation = _ConnectionOperationCancellation();
+  final cancellation = CancellationSignal();
   late final Future<void> completed;
-}
-
-class _ConnectionOperationCancellation {
-  final CancellationSignal _signal = CancellationSignal();
-
-  bool get isCancelled => _signal.isCancelled;
-
-  void cancel() => _signal.cancel();
-
-  Future<T> untilCancelled<T>(
-    Future<T> operation, {
-    required QuickBlueException error,
-  }) {
-    return _signal.race<T>(operation, cancellationError: () => error);
-  }
 }

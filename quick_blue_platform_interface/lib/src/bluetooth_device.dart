@@ -369,22 +369,12 @@ class BluetoothDevice {
     String characteristic,
     BleInputProperty bleInputProperty,
   ) {
-    return QuickBlueInstrumentation.observeFuture<void>(
-      kind: QuickBlueOperationKind.setNotifiable,
+    return BluetoothCharacteristic.internal(
       deviceId: deviceId,
       serviceId: service,
       characteristicId: characteristic,
-      inputProperty: bleInputProperty,
-      action: () => _platform.runWithSecurityRecovery(
-        deviceId,
-        () => _platform.setNotifiable(
-          deviceId,
-          service,
-          characteristic,
-          bleInputProperty,
-        ),
-      ),
-    );
+      platform: _platform,
+    ).setNotifiable(bleInputProperty);
   }
 
   /// Reads a characteristic value.

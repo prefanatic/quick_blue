@@ -86,7 +86,8 @@ await subscription.cancel();
 - After link loss, delays grow up to `maxDelay`. `maxAttempts` resets after each
   successful reconnect; `null` means retry until stopped.
 - Exhaustion emits the final error and closes the stream.
-- Cancellation or `device.disconnect()` stops retries and detaches this client.
+- Cancellation or `device.disconnect()` cancels the active backoff timer,
+  stops retries and detaches this client.
 - Only one managed connection owns a device per engine. Do not mix it with
   manual `connect()` calls for that device.
 
@@ -111,6 +112,10 @@ Existing codes, messages, native GATT statuses, Darwin domains/codes and securit
 subclasses remain available. Raw native connection exceptions are wrapped with
 `connectionFailed`, retaining the original exception in `details` and preserving
 the Dart throw stack. Unknown causes do not acquire a reason from their text.
+
+Concurrent security failures on one device share a recovery attempt. If a
+platform recovery hook throws synchronously, callers receive that error and
+a later operation can start a new attempt.
 
 [^source4]: Android GATT broker disconnect reconciliation.
 

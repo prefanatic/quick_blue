@@ -425,7 +425,8 @@ of the old and new databases.
 Use `characteristic.notifications()` when a stream subscription should own
 notification setup and teardown. Concurrent listeners for the same
 characteristic share one native subscription, which is disabled after the final
-listener cancels.
+listener cancels. Disconnecting closes the notification streams. After reconnecting,
+discover services again and subscribe with a fresh characteristic handle.
 
 Use `characteristic.valueStream` with
 `characteristic.setNotifiable(...)` when callers must listen before enabling
