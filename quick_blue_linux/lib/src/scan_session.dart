@@ -81,17 +81,8 @@ class LinuxScanSession {
   Future<void> stop(BlueZAdapter? adapter) async {
     _isScanning = false;
 
-    if (adapter == null) {
-      await _clearScanDevicePropertySubscriptions();
-      _activeScanServiceUuids = const <String>{};
-      _activeScanServiceData = null;
-      _activeScanManufacturerData = null;
-      _activeScanRssi = null;
-      _activeScanOptions = const LinuxScanOptions();
-      return;
-    }
     try {
-      await adapter.stopDiscovery();
+      if (adapter != null) await adapter.stopDiscovery();
     } finally {
       await _clearScanDevicePropertySubscriptions();
       _activeScanServiceUuids = const <String>{};
@@ -108,8 +99,7 @@ class LinuxScanSession {
     }
 
     for (final device in _client.devices) {
-      _trackDevice(device);
-      _emitScanResult(device);
+      deviceAdded(device);
     }
   }
 

@@ -52,6 +52,21 @@ class ScriptedLibc implements Libc {
   int socketResult = 42;
   int mtu = 64;
   int mtuResult = 0;
+  int mtuQueries = 0;
+  int? firstSuccessfulQuery;
+  final receiveBuffers = <int>[];
+  bool nonBlocking = false;
+  bool? nonBlockingAtConnect;
+  final pollResults = <int>[];
+  int pollCalls = 0;
+  int connectionError = 0;
+  int connectionChecks = 0;
+  @override
+  int pollWritable(int fd) {
+    pollCalls++;
+    return pollResults.isEmpty ? 1 : pollResults.removeAt(0);
+  }
+
   int errnoValue = 0;
   int socketCalls = 0,
       closeCalls = 0,
@@ -60,7 +75,6 @@ class ScriptedLibc implements Libc {
       recvCalls = 0;
   final Set<int> liveFds = {};
   final List<int> sent = [];
-  void Function()? observe;
   int result((int, int) value) {
     errnoValue = value.$2;
     return value.$1;
@@ -78,6 +92,7 @@ class ScriptedLibc implements Libc {
   @override
   int connect(int fd, ffi.Pointer<sockaddr> address, int length) {
     connectCalls++;
+    nonBlockingAtConnect = nonBlocking;
     return result(
       connectResults.isNotEmpty
           ? connectResults.removeAt(0)
@@ -97,13 +112,13 @@ class ScriptedLibc implements Libc {
         buffer.cast<ffi.Uint8>().asTypedList(math.min(written, count)),
       );
     }
-    if (sendCalls == 1 || sendCalls % 100000 == 0) observe?.call();
     return written;
   }
 
   @override
   int recv(int fd, ffi.Pointer<ffi.Void> buffer, int count, int flags) {
     recvCalls++;
+    if (receiveBuffers.length < 2) receiveBuffers.add(buffer.address);
     final received = result(
       recvResults.isNotEmpty
           ? recvResults.removeAt(0)
@@ -112,7 +127,6 @@ class ScriptedLibc implements Libc {
     if (received > 0) {
       buffer.cast<ffi.Uint8>().asTypedList(received).fillRange(0, received, 7);
     }
-    if (recvCalls == 1 || recvCalls % 100000 == 0) observe?.call();
     return received;
   }
 
@@ -124,6 +138,15 @@ class ScriptedLibc implements Libc {
     ffi.Pointer<ffi.Void> optionValue,
     ffi.Pointer<ffi.UnsignedInt> optionLength,
   ) {
+    if (level == 1 && optionName == 4) {
+      connectionChecks++;
+      optionValue.cast<ffi.Int>().value = connectionError;
+      return 0;
+    }
+    mtuQueries++;
+    if (firstSuccessfulQuery != null && mtuQueries < firstSuccessfulQuery!) {
+      return -1;
+    }
     optionValue.cast<l2cap_options>().ref
       ..imtu = mtu
       ..omtu = mtu;
@@ -139,7 +162,11 @@ class ScriptedLibc implements Libc {
     int optionLength,
   ) => 0;
   @override
-  int fcntl(int fd, int cmd, int arg) => 0;
+  int fcntl(int fd, int cmd, int arg) {
+    if (cmd == F_SETFL) nonBlocking = arg & O_NONBLOCK != 0;
+    return 0;
+  }
+
   @override
   int close(int fd) {
     if (!liveFds.remove(fd)) throw StateError('Unknown/double close');

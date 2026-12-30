@@ -121,6 +121,16 @@ a later operation can start a new attempt.
 
 ## Linux client shutdown
 
+When BlueZ removes a device, Linux evicts its cache entry even if a different
+adapter owns a connection to the same remote address. A removed owner stays
+available only for lease cleanup. Discovery cannot restore it to the cache
+during detach. With no selected adapter, a cache miss follows the same last
+matching endpoint order as a connected-device refresh.
+
+If discovery or a characteristic operation needs to open a Linux connection,
+it acquires this client's lease through `connect()`. Disconnect when finished.
+Accessing an already connected system device does not itself claim the link.
+
 The [headless operator CLI](quickstart.md#headless-linux-operator-workflow) uses built-in
 connect/discovery deadlines and a Ctrl-C cancellation token, cancels scans and
 notifications, then attempts disconnect and Linux close in nested `finally`

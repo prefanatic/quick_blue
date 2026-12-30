@@ -1574,6 +1574,8 @@ abstract class QuickBlueFlutterApi {
 
   void onServiceDiscoveryComplete(String deviceId);
 
+  void onServiceDiscoveryFailed(String deviceId, String message);
+
   void onCharacteristicValueChanged(PlatformCharacteristicValueChanged valueChanged);
 
   static void setUp(QuickBlueFlutterApi? api, {
@@ -1657,6 +1659,28 @@ abstract class QuickBlueFlutterApi {
           final String arg_deviceId = args[0]! as String;
           try {
             api.onServiceDiscoveryComplete(arg_deviceId);
+            return wrapResponse(empty: true);
+          } on PlatformException catch (e) {
+            return wrapResponse(error: e);
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          }
+        });
+      }
+    }
+    {
+      final pigeonVar_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.quick_blue_darwin.QuickBlueFlutterApi.onServiceDiscoveryFailed$messageChannelSuffix', pigeonChannelCodec,
+          binaryMessenger: binaryMessenger);
+      if (api == null) {
+        pigeonVar_channel.setMessageHandler(null);
+      } else {
+        pigeonVar_channel.setMessageHandler((Object? message) async {
+          final List<Object?> args = message! as List<Object?>;
+          final String arg_deviceId = args[0]! as String;
+          final String arg_message = args[1]! as String;
+          try {
+            api.onServiceDiscoveryFailed(arg_deviceId, arg_message);
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);

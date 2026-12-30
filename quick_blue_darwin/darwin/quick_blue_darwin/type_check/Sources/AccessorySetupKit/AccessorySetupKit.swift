@@ -63,7 +63,12 @@ open class ASAccessorySession: NSObject {
 
     public override init() { super.init() }
 
-    open func activate(on queue: DispatchQueue, eventHandler: @escaping (ASAccessoryEvent) -> Void) {}
+    public static var onActivate: (() -> Void)?
+    public static var testHandler: ((ASAccessoryEvent) -> Void)?
+    open func activate(on queue: DispatchQueue, eventHandler: @escaping (ASAccessoryEvent) -> Void) {
+        Self.testHandler = eventHandler
+        Self.onActivate?()
+    }
     open func invalidate() {}
     open func showPicker(for items: [ASPickerDisplayItem], completionHandler: ((Error?) -> Void)?) {}
     open func removeAccessory(_ accessory: ASAccessory, completionHandler: ((Error?) -> Void)?) {}
