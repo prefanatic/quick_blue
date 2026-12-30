@@ -1539,6 +1539,7 @@ protocol QuickBlueFlutterApiProtocol {
   @MainActor func onGattServicesChanged(serviceChange serviceChangeArg: PlatformGattServiceChange) async throws
   @MainActor func onServiceDiscovered(serviceDiscovered serviceDiscoveredArg: PlatformServiceDiscovered) async throws
   @MainActor func onServiceDiscoveryComplete(deviceId deviceIdArg: String) async throws
+  @MainActor func onServiceDiscoveryFailed(deviceId deviceIdArg: String, message messageArg: String) async throws
   @MainActor func onCharacteristicValueChanged(valueChanged valueChangedArg: PlatformCharacteristicValueChanged) async throws
 }
 class QuickBlueFlutterApi: QuickBlueFlutterApiProtocol {
@@ -1616,6 +1617,26 @@ class QuickBlueFlutterApi: QuickBlueFlutterApiProtocol {
       let channelName: String = "dev.flutter.pigeon.quick_blue_darwin.QuickBlueFlutterApi.onServiceDiscoveryComplete\(messageChannelSuffix)"
       let channel = FlutterBasicMessageChannel(name: channelName, binaryMessenger: binaryMessenger, codec: codec)
       channel.sendMessage([deviceIdArg] as [Any?]) { response in
+        guard let listResponse = response as? [Any?] else {
+          continuation.resume(throwing: createConnectionError(withChannelName: channelName))
+          return
+        }
+        if listResponse.count > 1 {
+          let code: String = listResponse[0] as! String
+          let message: String? = nilOrValue(listResponse[1])
+          let details: String? = nilOrValue(listResponse[2])
+          continuation.resume(throwing: PigeonError(code: code, message: message, details: details))
+        } else {
+          continuation.resume()
+        }
+      }
+    }
+  }
+  @MainActor func onServiceDiscoveryFailed(deviceId deviceIdArg: String, message messageArg: String) async throws {
+    return try await withCheckedThrowingContinuation { continuation in
+      let channelName: String = "dev.flutter.pigeon.quick_blue_darwin.QuickBlueFlutterApi.onServiceDiscoveryFailed\(messageChannelSuffix)"
+      let channel = FlutterBasicMessageChannel(name: channelName, binaryMessenger: binaryMessenger, codec: codec)
+      channel.sendMessage([deviceIdArg, messageArg] as [Any?]) { response in
         guard let listResponse = response as? [Any?] else {
           continuation.resume(throwing: createConnectionError(withChannelName: channelName))
           return

@@ -48,40 +48,79 @@ void main() {
     expect(allocator.allocations, allocator.frees);
   }
 
-  for (final scenario in [
-    'success',
-    'partial',
-    'eintr',
-    'eagain',
-    'burst-eintr',
-    'progress-resets-retries',
-    'burst-einval',
-  ]) {
+  test('sets nonblocking before initiating connect', () async {
+    final socket = await channel().open();
+    socket.sink.close();
+    expect(native.nonBlockingAtConnect, isTrue);
+    balanced();
+  });
+
+  for (final error in [0, 111]) {
+    test('EINPROGRESS waits for writable and checks SO_ERROR=$error', () async {
+      native.connectResults = [(-1, 115)];
+      native.pollResults.addAll([0, 1]);
+      native.connectionError = error;
+      final pending = channel().open().timeout(deadline);
+      if (error == 0) {
+        final socket = await pending;
+        socket.sink.close();
+      } else {
+        await expectLater(
+          pending,
+          throwsA(
+            isA<OSError>().having((e) => e.errorCode, 'connect errno', error),
+          ),
+        );
+      }
+      expect(native.connectCalls, 1);
+      expect(native.pollCalls, 2);
+      expect(native.connectionChecks, 1);
+      balanced();
+    });
+  }
+
+  test(
+    'refresh after a full packet replaces the next receive pointer',
+    () async {
+      native.firstSuccessfulQuery = 3;
+      native.recvResults = [(32, 0), (0, 0)];
+      final socket = await channel().open();
+      final events = await socket.stream.toList().timeout(deadline);
+      expect(
+        events.whereType<BleL2CapSocketEventData>().single.data,
+        hasLength(32),
+      );
+      expect(native.mtuQueries, 3);
+      expect(native.receiveBuffers[1], isNot(native.receiveBuffers.first));
+      balanced();
+    },
+  );
+
+  test('EPIPE closes without a secondary write queue failure', () async {
+    final failures = <Object?>[];
+    final logs = Logger.root.onRecord.listen((record) {
+      if (record.level >= Level.SEVERE) failures.add(record.error);
+    });
+    addTearDown(logs.cancel);
+    native.persistentSend = (-1, L2capErrno.epipe);
+    final socket = await channel().open();
+    final events = socket.stream.toList();
+    socket.sink.add(Uint8List(1));
+    expect(
+      (await events.timeout(deadline)).whereType<BleL2CapSocketEventError>(),
+      hasLength(1),
+    );
+    expect(failures, isEmpty);
+    balanced();
+  });
+
+  for (final scenario in ['success', 'partial', 'eintr', 'eagain']) {
     test('$scenario sends exact bytes and closes once', () async {
       final payload = Uint8List.fromList(List.generate(150, (i) => i));
       if (scenario == 'partial') {
         native.sendResults = List.generate(10, (_) => (7, 0));
       }
       if (scenario == 'eintr') native.sendResults = [(-1, L2capErrno.eintr)];
-      if (scenario == 'burst-eintr') {
-        native.sendResults = [
-          (7, 0),
-          ...List.filled(17, (-1, L2capErrno.eintr)),
-        ];
-      }
-      if (scenario == 'progress-resets-retries') {
-        native.sendResults = [
-          ...List.filled(7, (-1, L2capErrno.eintr)),
-          (7, 0),
-          ...List.filled(7, (-1, L2capErrno.eintr)),
-        ];
-      }
-      if (scenario == 'burst-einval') {
-        native.sendResults = List.filled(17, (
-          -1,
-          L2capErrno.einval,
-        ), growable: true);
-      }
       if (scenario == 'eagain') {
         native.sendResults = [(-1, L2capErrno.eagain), (-1, L2capErrno.eagain)];
       }
@@ -92,7 +131,6 @@ void main() {
       final heartbeat = Timer.periodic(const Duration(milliseconds: 5), (_) {
         ticks++;
       });
-      final openedAllocations = allocator.allocations;
       final watch = Stopwatch()..start();
       try {
         socket.sink.add(payload);
@@ -101,12 +139,6 @@ void main() {
         if (scenario == 'eagain') {
           expect(ticks, greaterThan(1));
           expect(native.recvCalls, greaterThan(0));
-        }
-        if (scenario.startsWith('burst-')) {
-          expect(native.recvCalls, greaterThan(0));
-        }
-        if (scenario == 'progress-resets-retries') {
-          expect(allocator.allocations - openedAllocations, 1);
         }
         if (scenario == 'success') expect(native.sendCalls, 3);
         socket.sink.close();
@@ -171,11 +203,6 @@ void main() {
   });
   for (final error in [32, 104, 108, 5]) {
     test('send errno $error closes with typed error and frees frame', () async {
-      final failures = <LogRecord>[];
-      final logs = Logger('characterization').onRecord
-          .where((record) => record.level >= Level.SEVERE)
-          .listen(failures.add);
-      addTearDown(logs.cancel);
       native.persistentSend = (-1, error);
       final socket = await channel().open().timeout(deadline);
       final events = <BleL2CapSocketEvent>[];
@@ -184,9 +211,6 @@ void main() {
         socket.sink.add(Uint8List.fromList([1, 2]));
         await until(() => events.any((e) => e is BleL2CapSocketEventClosed));
         expect(events.whereType<BleL2CapSocketEventError>(), hasLength(1));
-        if (classifySendErrno(error) == L2capSendOutcome.closed) {
-          expect(failures, isEmpty);
-        }
         expect(native.closeCalls, 1);
         balanced();
       } finally {
@@ -230,9 +254,9 @@ void main() {
     try {
       await until(() => events.any((e) => e is BleL2CapSocketEventClosed));
       expect(events.whereType<BleL2CapSocketEventData>(), hasLength(300));
-      expect(callsAtFirstDelivery, 256);
+      expect(callsAtFirstDelivery, 64);
       expect(native.recvCalls, 301);
-      expect(continuations, hasLength(1));
+      expect(continuations, hasLength(4));
       balanced();
     } finally {
       socket.sink.close();
@@ -252,7 +276,7 @@ void main() {
     try {
       await closed.future.timeout(deadline);
       expect(continuations.single.isActive, isFalse);
-      expect(native.recvCalls, 256);
+      expect(native.recvCalls, 64);
       expect(native.closeCalls, 1);
       balanced();
     } finally {
@@ -262,9 +286,9 @@ void main() {
   });
 
   test(
-    'sustained data yields to another poll after 16 continuations',
+    'sustained data yields to another poll after 15 continuations',
     () async {
-      const packets = 17 * 256 + 1;
+      const packets = 16 * 64 + 1;
       native.recvResults = [...List.filled(packets, (1, 0)), (0, 0)];
       final socket = await openTrackingContinuations();
       try {
@@ -273,7 +297,8 @@ void main() {
             .length
             .timeout(deadline);
         expect(count, packets);
-        expect(continuations, hasLength(16));
+        expect(polls, greaterThanOrEqualTo(2));
+        expect(continuations, hasLength(15));
         balanced();
       } finally {
         socket.sink.close();
@@ -281,33 +306,18 @@ void main() {
     },
   );
 
-  test('receive uses the current allocation after an MTU refresh', () async {
-    native.mtuResult = -1;
-    native.recvResults = [(32, 0), (48, 0), (0, 0)];
-    native.checkReceiveBuffer = (address) =>
-        expect(allocator.live, contains(address));
-    native.observe = () => native.mtuResult = 0;
-    final socket = await channel().open();
-    try {
-      final events = await socket.stream.toList().timeout(deadline);
-      expect(
-        events.whereType<BleL2CapSocketEventData>().map((e) => e.data.length),
-        [32, 48],
-      );
-      balanced();
-    } finally {
-      socket.sink.close();
-    }
-  });
-
-  test('interruptions yield to polling and recover', () async {
-    native.recvResults = [...List.filled(17, (-1, L2capErrno.eintr)), (0, 0)];
+  test('an interrupted final read waits for periodic polling', () async {
+    native.recvResults = [
+      ...List.filled(63, (1, 0)),
+      (-1, L2capErrno.eintr),
+      (0, 0),
+    ];
     final socket = await openTrackingContinuations();
     try {
       await socket.stream.drain<void>().timeout(deadline);
       expect(continuations, isEmpty);
-      expect(native.recvCalls, 18);
-      expect(polls, 3);
+      expect(native.recvCalls, 65);
+      expect(polls, 2);
       balanced();
     } finally {
       socket.sink.close();
@@ -349,6 +359,7 @@ void main() {
       try {
         socket.sink.add(Uint8List(150));
         await until(() => native.sent.length == 150);
+        await until(() => native.mtuQueries > 1);
         expect(native.sendCalls, 1);
         socket.sink.close();
         balanced();

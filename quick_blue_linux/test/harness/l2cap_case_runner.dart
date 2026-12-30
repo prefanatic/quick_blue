@@ -3,35 +3,15 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:logging/logging.dart';
 import 'package:quick_blue_linux/src/l2cap_channel.dart';
 import 'package:quick_blue_linux/src/l2cap_framing.dart';
 
-import 'scripted_native.dart';
+import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart';
 
-// Independent reporter remains responsive even if the channel isolate spins.
-void reporter(SendPort ready) {
-  final inbox = ReceivePort();
-  var metrics = <String, Object>{};
-  var ticks = 0;
-  final timer = Timer.periodic(const Duration(milliseconds: 50), (_) {
-    print(
-      jsonEncode({'kind': 'observer', 'observerTicks': ++ticks, ...metrics}),
-    );
-  });
-  inbox.listen((message) {
-    if (message == 'stop') {
-      timer.cancel();
-      inbox.close();
-    } else {
-      metrics = Map<String, Object>.from(message as Map);
-    }
-  });
-  ready.send(inbox.sendPort);
-}
+import 'scripted_native.dart';
 
 Future<void> main(List<String> args) async {
   final scenario = args.single;
@@ -51,17 +31,12 @@ Future<void> main(List<String> args) async {
     default:
       throw ArgumentError.value(scenario);
   }
-  final ready = ReceivePort();
-  final observer = await Isolate.spawn(reporter, ready.sendPort);
-  final port = await ready.first as SendPort;
-  ready.close();
   var mainTicks = 0;
   Map<String, Object> metrics() => {
     ...native.ledger,
     ...allocator.ledger,
     'mainTicks': mainTicks,
   };
-  native.observe = () => port.send(metrics());
   final socket = await L2capChannel(
     deviceId: '00:11:22:33:44:55',
     psm: 0x1001,
@@ -71,18 +46,31 @@ Future<void> main(List<String> args) async {
     allocator: allocator,
     logger: Logger('harness'),
   ).open();
-  final subscription = socket.stream.listen((_) {});
+  var failures = 0;
+  var packets = 0;
+  var closed = 0;
+  final done = Completer<void>();
+  final subscription = socket.stream.listen((event) {
+    if (event is BleL2CapSocketEventError) failures++;
+    if (event is BleL2CapSocketEventData) packets++;
+    if (event is BleL2CapSocketEventClosed) closed++;
+  }, onDone: done.complete);
   final heartbeat = Timer.periodic(const Duration(milliseconds: 10), (_) {
     mainTicks++;
-    port.send(metrics());
+    if (scenario == 'recv-data' && packets > 64) socket.sink.close();
   });
   print(jsonEncode({'kind': 'armed', 'case': scenario, ...metrics()}));
   socket.sink.add(Uint8List.fromList([1, 2, 3, 4]));
-  await Future<void>.delayed(const Duration(milliseconds: 500));
-  socket.sink.close();
+  await done.future;
   await subscription.cancel();
   heartbeat.cancel();
-  print(jsonEncode({'kind': 'closed', ...metrics()}));
-  port.send('stop');
-  observer.kill();
+  print(
+    jsonEncode({
+      'kind': 'done',
+      'failures': failures,
+      'closed': closed,
+      'packets': packets,
+      ...metrics(),
+    }),
+  );
 }

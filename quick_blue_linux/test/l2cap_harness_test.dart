@@ -21,7 +21,7 @@ void main() {
     'recv-data',
     'send-zero',
   ]) {
-    test('$scenario: persistent I/O allows heartbeats and close', () async {
+    test('$scenario: channel yields or terminates before watchdog', () async {
       // Standalone SDKs need not be on PATH. Flutter tests run in flutter_tester,
       // so retain the Flutter toolchain's PATH lookup only in that environment.
       final executable = Platform.resolvedExecutable;
@@ -56,40 +56,39 @@ void main() {
           .transform(utf8.decoder)
           .listen(errors.write, onDone: errorDone.complete);
       int? termination;
+
       final clock = Stopwatch()..start();
       try {
-        await armed.future.timeout(const Duration(seconds: 90));
+        await armed.future.timeout(const Duration(seconds: 60));
+
         termination = await process.exitCode.timeout(
           const Duration(seconds: 5),
         );
         // exitCode completion is wait/reap, not merely a successful kill request.
         await outputDone.future.timeout(const Duration(seconds: 5));
         await errorDone.future.timeout(const Duration(seconds: 5));
-        expect(termination, 0);
+        expect(termination, 0, reason: errors.toString());
         expect(errors.toString(), isEmpty);
-        final samples = observations
-            .where((o) => o['kind'] == 'observer')
-            .toList();
-        expect(samples.length, greaterThanOrEqualTo(2));
-        final last = observations.singleWhere((o) => o['kind'] == 'closed');
-        expect(last['mainTicks'], greaterThan(1));
+        final last = observations.singleWhere((o) => o['kind'] == 'done');
         expect(last['liveFds'], 0);
         expect(last['closeCalls'], 1);
+        expect(last['closed'], 1);
         expect(last['liveAllocations'], 0);
-        final key = scenario.startsWith('send') ? 'sendCalls' : 'recvCalls';
-        expect(last[key], greaterThan(1));
-        if (scenario.startsWith('send')) {
-          expect(last['sentBytes'], 0);
+        if (scenario == 'recv-data') {
+          expect(last['mainTicks'], greaterThan(0));
+          expect(last['packets'], greaterThan(64));
+          expect(last['failures'], 0);
         } else {
-          expect(last['sentBytes'], 4);
+          expect(last['failures'], 1);
+          final key = scenario.startsWith('send') ? 'sendCalls' : 'recvCalls';
+          expect(last[key], greaterThan(1));
         }
         print(
           jsonEncode({
             'case': scenario,
-            'outcome': 'responsive-and-closed',
+            'outcome': 'completed-and-cleaned',
             'exitCode': termination,
             'reaped': true,
-            'observerTicks': samples.last['observerTicks'],
             'elapsedMs': clock.elapsedMilliseconds,
             ...last,
           }),
@@ -102,6 +101,6 @@ void main() {
         await output.cancel();
         await stderr.cancel();
       }
-    }, timeout: const Timeout(Duration(seconds: 115)));
+    }, timeout: const Timeout(Duration(seconds: 90)));
   }
 }

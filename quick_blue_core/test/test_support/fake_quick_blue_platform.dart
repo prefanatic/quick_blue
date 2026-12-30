@@ -27,8 +27,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   ScanFilter? lastScanFilter;
   ScanOptions? lastScanOptions;
   Completer<void>? nextSetNotifiable;
-  Completer<void>? pendingConnect;
-  final pendingConnects = <String, Completer<void>>{};
   CompanionAssociation? companionAssociation;
   List<CompanionAssociation> companionAssociations =
       const <CompanionAssociation>[];
@@ -135,13 +133,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   @override
   Future<void> connect(String deviceId) async {
     calls.add('connect $deviceId');
-    final pending =
-        pendingConnects[deviceId] ??
-        pendingConnect ??
-        _otherPendingConnect(deviceId);
-    if (pending != null) {
-      await pending.future;
-    }
     if (connectsImmediately) {
       onConnectionChanged!(
         deviceId,
@@ -154,10 +145,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   @override
   Future<void> disconnect(String deviceId) async {
     calls.add('disconnect $deviceId');
-    final pending = pendingConnects[deviceId];
-    if (pending != null && !pending.isCompleted) {
-      pending.complete();
-    }
     if (disconnectsImmediately) {
       onConnectionChanged!(
         deviceId,
@@ -176,15 +163,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   @override
   Future<void> pair(String deviceId) async {
     calls.add('pair $deviceId');
-  }
-
-  Completer<void>? _otherPendingConnect(String deviceId) {
-    for (final entry in pendingConnects.entries) {
-      if (entry.key != deviceId && !entry.value.isCompleted) {
-        return entry.value;
-      }
-    }
-    return null;
   }
 
   @override

@@ -70,6 +70,9 @@ open before returning the socket, and Linux emits its open event before returnin
 a broadcast stream, so a later listener may not see that event. This API does not
 provide a uniform replayed ready-state contract. Test send timing on your target.
 
+On Android, [local close drains queued writes](android.md#l2cap-sockets)
+with a 15-second deadline. Keep the stream listener until completion.
+
 ## Darwin bridge lifecycle
 
 Darwin installs its event listener before submitting the host open request.
@@ -94,16 +97,16 @@ for five additional seconds. A controlled late opened event within this window
 triggers another close and releases the listener; a terminal error/closed event
 or expiry also releases it. Another open for that device in this platform
 instance is rejected while its session or cleanup window remains active.
-This is bounded cleanup, not native cancellation: the existing Swift close
-API requires an installed stream delegate and can fail before one exists.
+Close cannot cancel a pending CoreBluetooth open. On an attached device,
+closing before a stream delegate exists is safe and has no effect.
 Cleanup failures when there is no returned socket are reported through
 `FlutterError.reportError`. Events after the cleanup window, other engines or
 another platform instance cannot be correlated or safely cancelled by this
 device-only schema. Avoid immediate retry after an unresolved timeout.
 
-These contracts are exercised by the fake-messenger regressions, not Apple
-peripheral tests. Native nil-channel error emission and physical Apple L2CAP
-behavior remain unverified; Swift and the Pigeon schema are unchanged.[^source6][^regressions][^native]
+The Swift harness verifies that a nil channel with an open error delivers the
+failure to Dart and permits cleanup. Fake-messenger tests cover the Dart
+lifecycle. Physical Apple L2CAP behavior remains unverified.[^source6][^regressions][^native]
 
 ## Linux gotcha
 
@@ -112,26 +115,20 @@ Linux reports `supportsL2capSockets: true` unconditionally; it does not probe
 library. Missing libraries fail when opening the socket, not during the capability
 query.[^source3]
 
-Linux polls every 20 ms and processes up to 256 receive calls per event-loop
-turn. If the last call returned data, a zero-delay timer continues the burst
-after yielding. A poll starts at most 16 continuations, allowing 4,352
-receive calls across 17 turns. Further reads wait for the next poll, as do
-eight consecutive interruptions, an interrupted final read or EAGAIN.
-Closing the socket cancels any queued continuation. After eight send attempts on
-the same chunk with EINTR or initial EINVAL, the channel releases the temporary
-write buffer and waits 20 ms before resuming at the same offset. Successful
-progress resets the retry count. If the peer closes during a write, the
-channel reports the socket error and stops draining the cleared queue. This keeps
-timers and explicit close responsive under sustained retries. The retry count
-across turns remains unbounded, so close the sink if the peer stalls.[^source4]
-The [scripted socket tests](testing.md#linux-l2cap-syscall-characterization)
-exercise the Dart control flow without a radio.
+Linux opens sockets in nonblocking mode and waits up to 15 seconds for a
+pending connection. Receive polling yields after 64 reads. If the last read
+returned data, a zero-delay timer continues the burst. A 20 ms poll starts
+at most 16 batches (1,024 reads), including continuations. The periodic
+timer skips a pending continuation and closing the socket cancels it.
+Interrupted final reads and EAGAIN wait for the next poll. The channel reports
+an error and closes after eight consecutive interrupted receives or eight
+unsuccessful send attempts involving interruptions, first-chunk EINVAL or
+zero-byte writes. EAGAIN still defers the write until a later poll.
 
 See [platform setup](platform-setup.md), [capabilities](capabilities.md), and
 [GATT chunked writes](gatt.md) for the alternative transport.
 
 [^source3]: Linux capability declaration and L2CAP opening path.
-[^source4]: Linux receive poll and queued write retry loops.
 [^source6]: Darwin Dart L2CAP session bridge.
 [^regressions]: Controlled fake-messenger lifecycle regressions.
 [^native]: Existing device-keyed open/close/write Swift bridge.

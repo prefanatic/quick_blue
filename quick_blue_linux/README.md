@@ -6,9 +6,7 @@ Also usable with standalone Dart through `quick_blue_core`, with explicit
 `QuickBlueLinux.registerWith()` registration and no Flutter SDK or engine.
 See the [matched-source migration recipe](../docs/install.md#standalone-dart-linux).
 Flutter's generated registration remains supported through federated plugin
-metadata. Use matched source revisions: the
-[Linux publication metadata issue](../docs/install.md#publication-compatibility-limit)
-currently prevents a hosted release. Bluetooth hardware and physical ARM64 devices
+metadata. Use matched source revisions. Bluetooth hardware and physical ARM64 devices
 remain untested.
 
 The [pure-Dart operator CLI](example/README.md) lists/selects adapters, scans with
@@ -64,7 +62,8 @@ also makes it unusable; create a fresh instance. See
 python3 ../scripts/check-headless-consumer.py --dart /absolute/dart-sdk/bin/dart
 ```
 
-Run this from the package directory with a standalone Dart 3.13 SDK. It creates
+Run this from the package directory with a standalone Dart 3.13 SDK and Python 3
+with PyYAML 6.x. It creates
 external matched-source copies, runs `dart test`/analysis and compiles the CLI
 plus a fake-device workflow. It does not access hardware. You can also run
 `flutter test` in the development workspace, but that does not check installation

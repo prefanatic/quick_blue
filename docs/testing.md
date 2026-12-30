@@ -4,7 +4,7 @@ title: "Verify repository changes"
 description: "Select package, native and hardware checks and record precise evidence."
 tags: ["development", "testing", "ci"]
 
-sources: [{"id": "source1", "resource": "../.github/workflows/ci.yml"}, {"id": "source2", "resource": "../AGENTS.md"}, {"id": "source3", "resource": "../CONTRIBUTING.md"}, {"id": "source4", "resource": "../scripts/publish-packages.sh"}, {"id": "source5", "resource": "../scripts/windows-integration-test.sh"}, {"id": "site-tests", "resource": "../scripts/test_check_docs_site.py"}, {"id": "release-tests", "resource": "../scripts/test_publish_packages.py"}, {"id": "consumer-tests", "resource": "../scripts/test_check_linux_consumer.py"}, {"id": "maintenance-ci", "resource": "../.github/workflows/docs.yml"}, {"id": "linux-dev", "resource": "../quick_blue_linux/pubspec.yaml"}, {"id": "linux-generator", "resource": "../quick_blue_linux/ffigen.yaml"}]
+sources: [{"id": "source1", "resource": "../.github/workflows/ci.yml"}, {"id": "source2", "resource": "../AGENTS.md"}, {"id": "source3", "resource": "../CONTRIBUTING.md"}, {"id": "source4", "resource": "../scripts/check-package-versions.sh"}, {"id": "source5", "resource": "../scripts/windows-integration-test.sh"}, {"id": "site-tests", "resource": "../scripts/test_check_docs_site.py"}, {"id": "release-tests", "resource": "../scripts/test_check_package_versions.py"}, {"id": "consumer-tests", "resource": "../scripts/test_check_linux_consumer.py"}, {"id": "maintenance-ci", "resource": "../.github/workflows/docs.yml"}, {"id": "linux-dev", "resource": "../quick_blue_linux/pubspec.yaml"}, {"id": "linux-generator", "resource": "../quick_blue_linux/ffigen.yaml"}]
 ---
 
 # Verify repository changes
@@ -163,18 +163,17 @@ duplicates, rendered pages, anchors, missing targets, absolute/encoded project
 prefix escapes, resolved dot-segment/encoded/relative traversal, file and directory
 symlink escapes (where supported), valid parent-relative links and search assets.
 Release fixtures check version/constraint drift,
-malformed version values, dependency membership and usage errors before a logging
-Dart stand-in can run.
+malformed version values and dependency membership.
 
 Consumer fixtures mock command execution and synthesize package graphs/configs;
 they check Git dependency quoting/overrides, isolated roots and dependencies,
 transitive bluez, cache locations and the initially empty cache. They never invoke
-Flutter or Git. Their printed PASS lines are not actual build evidence. Release
-fixtures never publish; no fixture needs network or a VM. Explicit validation
+Flutter or Git. Their printed PASS lines are not actual build evidence. No
+fixture needs network or a VM. Explicit validation
 failures remain enabled under `-O`.
 
 These tests prove only executed maintenance-tool success/failure behavior, not
-semantic documentation correctness, external deployment, package publication or
+semantic documentation correctness, external deployment or
 native/hardware behavior. Real consumer builds remain a separate check using
 `python3 scripts/check-linux-consumer.py`; see [maintenance](maintenance.md) for
 the real documentation validation chain.
@@ -215,7 +214,7 @@ consumer cache. Each external consumer is analyzed and built for Linux.
 | Android Kotlin | `(cd quick_blue/example/android && ./gradlew :quick_blue:testDebugUnitTest)` |
 | Windows ownership | Native CMake/CTest target on Windows (CI `build-windows`) |
 | Linux external Git consumers | `python3 scripts/check-linux-consumer.py` (isolated consumers, initially empty Pub caches; requires Flutter Linux tools, Git and Pub network access, not BLE hardware) |
-| Release metadata | `scripts/publish-packages.sh --dry-run`; CI also checks the current-version changelog heading |
+| Release metadata | `scripts/check-package-versions.sh`; CI also checks the current-version changelog heading |
 | Documentation | [Maintenance checks](maintenance.md), source review, and site build when configured |
 
 Darwin's Linux type-check harness uses signature-faithful stubs; it does not prove
@@ -353,21 +352,21 @@ loading BlueZ or opening a Bluetooth socket:
 
 The [channel tests](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/l2cap_channel_test.dart) cover exact
 bytes for success, partial sends, finite EINTR and EAGAIN, failed connect (including
-the eight-attempt EINTR limit), send/receive closure and allocation/fd cleanup.
+the eight-attempt EINTR limit), nonblocking connect completion and refusal,
+receive buffer growth during an MTU refresh, send/receive closure and allocation
+and fd cleanup.
 The `Libc`/`LibBluetooth` wrappers supply scripted calls. The counting
 allocator delegates to real zeroed allocations; fd counts describe fake ownership,
 not kernel descriptors.
 
 The [parent watchdog](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/l2cap_harness_test.dart) launches
 separate Dart processes for persistent first-chunk EINVAL, send/recv EINTR,
-always-readable receive and zero-byte send. It allows up to 90 seconds for
-the child to start on a loaded host. The child runs 500 ms of scripted I/O
-and then explicitly closes its socket. It must exit normally within five
-seconds after arming. The parent kills and reaps a stalled child on failure.
-JSON records include exit code, elapsed time including startup,
-syscall/ownership counters, main-isolate heartbeat and an independent
-reporter-isolate heartbeat. Always use the parent watchdog because a
-regression can stall the child isolate and prevent timer-based cleanup.
+always-readable receive and zero-byte send. It waits at most 60 seconds for compilation and the
+armed record, then allows five seconds for a clean exit. A timeout fails the test.
+The parent sends SIGKILL and reaps the child if it stalls. Successful JSON
+records include the exit code, elapsed time, syscall and ownership counters,
+and main-isolate heartbeat. Use the parent to bound regressions that could
+prevent Dart timers from firing in the child.
 The pure-Dart tests locate the package or workspace Pub configuration for child
 processes, so the same watchdog runs in both workspace and isolated package checks.
 Standalone tests reuse their running Dart executable even when its SDK is absent
@@ -376,24 +375,25 @@ For a safely bounded single reproduction:
 
 ```sh
 (cd quick_blue_linux && flutter test test/l2cap_harness_test.dart \
-  --plain-name 'send-einval: persistent I/O allows heartbeats and close' \
+  --plain-name 'send-einval: channel yields or terminates before watchdog' \
   --reporter expanded)
 ```
 
-The watchdog checks that the main isolate continues ticking and that explicit
-close releases the fake descriptor and every tracked allocation. A responsive
-retry does not establish successful delivery. Finite send retries test exact
-bytes after partial progress, and a 300-packet receive burst tests delivery
-before EOF across two event-loop turns. Further tests check that close cancels
-a queued batch and interruptions do not trigger immediate polling. From
-`quick_blue_linux`, run `dart run benchmark/l2cap_receive.dart` for median time
-through EOF over five timed bursts after warm-up. The measurement includes
-the initial poll. For repeated one-byte reads and interruptions, compile
-`benchmark/l2cap_pressure.dart` with `dart compile exe` on Linux and run the
-executable. Compare process CPU microseconds, call counts and timer ticks
-over 500 ms per run, discarding the first sample of each scenario.
-These tests cover scripted control flow only.
-Real syscalls, MTU negotiation and peripheral behavior require separate proof.
+The watchdog requires one close and no remaining fake fds or allocations.
+Persistent send errors, zero-byte sends and interrupted receives must report
+one failure. An always-readable channel must deliver more than one 64-read
+batch and let a timer close the channel without an error. The channel tests
+also verify that a burst yields between batches, stops scheduling after 15
+continuations and cancels queued work on close.
+
+From `quick_blue_linux`, run `dart compile exe benchmark/l2cap_receive.dart
+-o /tmp/l2cap-receive` and then `/tmp/l2cap-receive` to measure time from open
+to EOF including the initial poll. For continuous reads and interruptions,
+compile `benchmark/l2cap_pressure.dart` the same way on Linux. Compare call counts
+and timer ticks over 500 ms, excluding the first run per scenario.
+
+These tests and the example build verify scripted control flow and compilation.
+A working peripheral, real socket behavior and MTU negotiation need device tests.
 
 ## Report evidence, not assumptions
 
@@ -422,7 +422,13 @@ These are checked-in regression assertions, not a record of a run on a particula
 revision. Record actual commands, revision and results separately.
 
 Run `dart test` in the isolated Linux copy created by the standalone consumer
-check. `test/lifecycle_cleanup_test.dart` covers caller cancellation before
+check. `test/adapter_contract_test.dart` uses fake BlueZ devices to check that
+a notification cannot replace a pending read result, duplicate UUIDs route to
+the correct device and service, and authorization errors retain their context.
+It also checks shared notification subscriptions and cancellation during setup.
+These tests run without a system bus or radio.
+
+`test/lifecycle_cleanup_test.dart` covers caller cancellation before
 start, during lease acquisition and during native connect, delayed completion,
 retry, permission denial, failed connect, acquired setup cleanup and double
 close. `test/gatt_session_test.dart` covers failed/cleared discovery, retry,
@@ -432,7 +438,7 @@ Delayed client StopNotify cleanup also serializes with clear/retry, including
 native stop failures, so a retired release cannot disable the retry claim.
 `test/notification_reconfiguration_test.dart` holds a second StartNotify through
 public disconnect, with AlreadyExists/success/error replies and both replacement
-orders; it asserts native claim release while a peer's claim and connection remain.
+orders. It verifies local claim release while the shared connection stays open.
 `test/notification_target_replacement_test.dart` replaces a characteristic with
 the same UUID after cache invalidation. Settled/held setup, setup failure and
 obsolete-target stop errors check actual current/old native ownership and public
@@ -443,9 +449,9 @@ retain stable ownership through local watch replacement.
 wrappers over a controlled D-Bus method boundary: same wrapper, fresh wrappers
 over one object, and recreated objects at one path. It checks the native claim
 at successful setup completion, confirmation after retirement, held confirmation
-and failure, stop errors with side effects, and public disconnect ordering while
-peer ownership remains. These are deterministic dispatch tests, not real bus or
-hardware verification.
+and failure, stop errors with side effects, and public disconnect ordering.
+These fixtures simulate a shared connection. They do not exercise an independent
+peer notification subscription, a live bus or hardware.
 `test/scan_session_test.dart` checks failed-stop retries against the original
 adapter and serialized old-stop/new-start, adapter replacement, pending-start/stop
 and duplicate-stop orderings. Shared interface

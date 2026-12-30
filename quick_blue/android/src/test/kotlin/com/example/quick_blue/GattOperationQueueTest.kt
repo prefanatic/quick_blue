@@ -6,13 +6,15 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class GattOperationQueueTest {
+    private fun newQueue() = GattOperationQueue<Unit>(
+        resourceProvider = { Unit },
+        dispatch = { it() },
+    )
+
     @Test
     fun `operations are serialized per device`() {
         val starts = mutableListOf<String>()
-        val queue = GattOperationQueue(
-            resourceProvider = { Unit },
-            dispatch = { it() },
-        )
+        val queue = newQueue()
         queue.enqueue(operation("device-a", GattOperationKind.READ_CHARACTERISTIC, "read", starts))
         queue.enqueue(operation("device-a", GattOperationKind.WRITE_CHARACTERISTIC, "write", starts))
 
@@ -24,10 +26,7 @@ class GattOperationQueueTest {
     @Test
     fun `different devices can start concurrently`() {
         val starts = mutableListOf<String>()
-        val queue = GattOperationQueue(
-            resourceProvider = { Unit },
-            dispatch = { it() },
-        )
+        val queue = newQueue()
 
         queue.enqueue(operation("device-a", GattOperationKind.READ_CHARACTERISTIC, "a", starts))
         queue.enqueue(operation("device-b", GattOperationKind.READ_CHARACTERISTIC, "b", starts))
@@ -38,10 +37,7 @@ class GattOperationQueueTest {
     @Test
     fun `mismatched callback does not advance the queue`() {
         val starts = mutableListOf<String>()
-        val queue = GattOperationQueue(
-            resourceProvider = { Unit },
-            dispatch = { it() },
-        )
+        val queue = newQueue()
         queue.enqueue(operation("device-a", GattOperationKind.READ_CHARACTERISTIC, "read", starts))
         queue.enqueue(operation("device-a", GattOperationKind.WRITE_CHARACTERISTIC, "write", starts))
 
@@ -53,10 +49,7 @@ class GattOperationQueueTest {
     fun `completion identifies the client that initiated the operation`() {
         val firstClient = TestGattClient()
         val secondClient = TestGattClient()
-        val queue = GattOperationQueue<Unit>(
-            resourceProvider = { Unit },
-            dispatch = { it() },
-        )
+        val queue = newQueue()
         queue.enqueue(
             GattOperation(
                 deviceId = "device-a",
@@ -87,10 +80,7 @@ class GattOperationQueueTest {
     @Test
     fun `disconnect fails active and queued operations`() {
         val disconnected = mutableListOf<String>()
-        val queue = GattOperationQueue<Unit>(
-            resourceProvider = { Unit },
-            dispatch = { it() },
-        )
+        val queue = newQueue()
         queue.enqueue(
             GattOperation(
                 deviceId = "device-a",
@@ -125,33 +115,4 @@ class GattOperationQueueTest {
             true
         },
     )
-
-    private class TestGattClient : AndroidGattClient {
-        override val isGattClientAttached = true
-
-        override fun emitConnectionState(
-            deviceId: String,
-            state: PlatformConnectionState,
-            status: PlatformGattStatus,
-            nativeStatus: Int,
-        ) = Unit
-
-        override fun emitServices(
-            deviceId: String,
-            services: List<PlatformServiceDiscovered>,
-        ) = Unit
-
-        override fun emitGattServicesChanged(deviceId: String) = Unit
-
-        override fun emitMtuChanged(deviceId: String, mtu: Int, status: Int) = Unit
-
-        override fun emitCharacteristicValue(
-            deviceId: String,
-            serviceId: String,
-            characteristicId: String,
-            value: ByteArray,
-        ) = Unit
-
-        override fun closeGattStreams(deviceId: String) = Unit
-    }
 }
