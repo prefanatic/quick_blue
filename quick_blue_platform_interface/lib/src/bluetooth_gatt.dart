@@ -88,9 +88,8 @@ class BluetoothGatt {
   /// Returns whether [characteristic] exists in the discovered GATT view.
   ///
   /// Pass [service] to restrict the lookup to a single service. An ambiguous
-  /// characteristic still returns `true` because the characteristic exists, but
-  /// [characteristic] or [characteristicInfo] will require a service UUID to
-  /// resolve it uniquely.
+  /// characteristic still returns `true`. Providing a service UUID resolves
+  /// ambiguity only when that service contains one matching characteristic.
   bool hasCharacteristic(String characteristic, {String? service}) {
     try {
       _resolveCharacteristic(characteristic, service: service);
@@ -205,15 +204,25 @@ class BluetoothGatt {
           .map((match) => match.service.uuid)
           .toSet()
           .join(', ');
+      final sameService = matches.every(
+        (match) => matchesBluetoothUuid(
+          match.service.uuid,
+          matches.first.service.uuid,
+        ),
+      );
       throw QuickBlueException(
         code: QuickBlueErrorCode.ambiguous,
+        serviceId: service,
         operation: 'resolveCharacteristic',
         deviceId: deviceId,
         characteristicId: characteristic,
         details: services,
-        message:
-            'Characteristic $characteristic was found under multiple services '
-            'on Bluetooth device $deviceId: $services. Specify a service UUID.',
+        message: sameService
+            ? 'Characteristic $characteristic occurs more than once under '
+                  'service UUID ${matches.first.service.uuid} on Bluetooth device '
+                  '$deviceId. UUIDs alone cannot distinguish these instances.'
+            : 'Characteristic $characteristic was found under multiple services '
+                  'on Bluetooth device $deviceId: $services. Specify a service UUID.',
       );
     }
 

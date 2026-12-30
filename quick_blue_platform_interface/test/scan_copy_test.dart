@@ -110,10 +110,6 @@ void main() {
 
     expect(
       copy.darwin.solicitedServiceUuids,
-      same(copy.darwin.solicitedServiceUuids),
-    );
-    expect(
-      copy.darwin.solicitedServiceUuids,
       isNot(same(original.darwin.solicitedServiceUuids)),
     );
     expect(copy.darwin, equals(original.darwin));

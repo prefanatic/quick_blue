@@ -6,6 +6,77 @@ import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart
 import 'test_support/fake_quick_blue_platform.dart';
 
 void main() {
+  test('service-scoped duplicate characteristics remain ambiguous', () async {
+    final platform = FakeQuickBluePlatform(
+      discoveredServices: [
+        BluetoothService(
+          deviceId: 'device-a',
+          uuid: '180f',
+          characteristics: const ['2a19', '2a19'],
+        ),
+      ],
+    );
+    addTearDown(platform.dispose);
+    final gatt = await platform.device('device-a').discoverGatt();
+    for (final service in [null, '180F']) {
+      expect(
+        () => gatt.characteristic('2a19', service: service),
+        throwsA(
+          isA<QuickBlueException>()
+              .having((e) => e.code, 'code', QuickBlueErrorCode.ambiguous)
+              .having(
+                (e) => e.message,
+                'message',
+                allOf(
+                  contains('180f'),
+                  isNot(contains('multiple services')),
+                  isNot(contains('Specify a service')),
+                ),
+              ),
+        ),
+      );
+    }
+  });
+
+  test(
+    'native discovery failure rejects partial results and permits immediate retry',
+    () async {
+      final platform = FakeQuickBluePlatform(completesServiceDiscovery: false);
+      addTearDown(platform.dispose);
+      final device = platform.device('device-a');
+      const error = QuickBlueException(
+        code: QuickBlueErrorCode.operationFailed,
+        operation: 'discoverServices',
+        deviceId: 'device-a',
+        message: 'native failure',
+      );
+      final completions = <String>[];
+      final subscription = platform.serviceDiscoveryCompleteStream.listen(
+        completions.add,
+      );
+      addTearDown(subscription.cancel);
+      final first = expectLater(
+        device.discoverServices(),
+        throwsA(same(error)),
+      );
+      final joined = expectLater(device.discoverGatt(), throwsA(same(error)));
+      final peer = platform.device('device-b').discoverServices();
+      await pumpEventQueue();
+      platform.handleServiceDiscovered('device-a', 'partial', []);
+      platform.handleServiceDiscoveryFailed('device-a', error);
+      final retry = device.discoverServices();
+      await pumpEventQueue();
+      platform.onServiceDiscoveryComplete('device-b');
+      platform.handleServiceDiscovered('device-a', 'new', []);
+      platform.onServiceDiscoveryComplete('device-a');
+      await Future.wait([first, joined]);
+      expect(await peer, isEmpty);
+      expect((await retry).single.uuid, 'new');
+      expect(completions, ['device-b', 'device-a']);
+    },
+    timeout: const Timeout(Duration(seconds: 3)),
+  );
+
   test('BluetoothDevice.discoverGatt exposes discovered services', () async {
     final discoveredServices = <BluetoothService>[
       BluetoothService(
