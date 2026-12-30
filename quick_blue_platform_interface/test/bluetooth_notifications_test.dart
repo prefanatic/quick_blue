@@ -6,9 +6,153 @@ import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart
 import 'test_support/fake_quick_blue_platform.dart';
 
 void main() {
-  for (final delayed in <bool>[false, true]) {
-    test('terminal notification setup failure closes without consumer cancellation '
-        '(delayed: $delayed)', () async {
+  test(
+    'late authentication failure cannot pair a replacement connection',
+    () async {
+      final gate = Completer<void>();
+      final platform = FakeQuickBluePlatform(
+        setNotifiableCompletions: [gate],
+        securityRecoveryResult: QuickBlueSecurityRecoveryResult.recovered,
+      );
+      addTearDown(platform.dispose);
+      final device = platform.device('device-a');
+      final old = device
+          .characteristic('180f', '2a19')
+          .notifications()
+          .listen((_) {});
+      await pumpEventQueue();
+      expect(platform.calls.single, startsWith('setNotifiable'));
+      await device.disconnect();
+      await device.connect();
+      gate.completeError(
+        const QuickBlueSecurityException(
+          reason: QuickBlueSecurityErrorReason.insufficientAuthentication,
+          nativeDomain: 'test',
+          nativeCode: 5,
+          operation: 'setNotifiable',
+          message: 'Pair',
+        ),
+      );
+      await pumpEventQueue();
+      await old.cancel();
+      expect(
+        platform.calls.where(
+          (call) => call.startsWith('performSecurityRecovery'),
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  for (final pending in [false, true]) {
+    test(
+      'disconnect retires notification ownership, pending setup: $pending',
+      () async {
+        final gate = Completer<void>();
+        final platform = FakeQuickBluePlatform(
+          setNotifiableCompletions: [if (pending) gate],
+        );
+        addTearDown(platform.dispose);
+        final device = platform.device('device-a');
+        final characteristic = device.characteristic('180f', '2a19');
+        final stale = <Uint8List>[];
+        var closed = false;
+        final old = characteristic.notifications().listen(
+          stale.add,
+          onDone: () => closed = true,
+        );
+        await pumpEventQueue();
+        final peer = platform
+            .device('device-b')
+            .characteristic('180f', '2a19')
+            .notifications()
+            .listen((_) {});
+        addTearDown(peer.cancel);
+        await pumpEventQueue();
+        await device.disconnect();
+        await device.connect();
+        final received = <Uint8List>[];
+        final fresh = characteristic.notifications().listen(received.add);
+        addTearDown(fresh.cancel);
+        await pumpEventQueue();
+        final enables = platform.calls
+            .where((call) => call.endsWith('notification'))
+            .toList();
+        if (pending) gate.complete();
+        expect(enables, [
+          'setNotifiable device-a 180f 2a19 notification',
+          'setNotifiable device-b 180f 2a19 notification',
+          'setNotifiable device-a 180f 2a19 notification',
+        ]);
+        await pumpEventQueue();
+        platform.handleCharacteristicValueChanged(
+          'device-a',
+          '180f',
+          '2a19',
+          Uint8List.fromList([42]),
+        );
+        await pumpEventQueue();
+        expect(closed, isTrue);
+        expect(stale, isEmpty);
+        expect(received.single, [42]);
+        await old.cancel();
+        expect(
+          platform.calls.where((call) => call.endsWith('disabled')),
+          isEmpty,
+        );
+        await fresh.cancel();
+        await peer.cancel();
+        expect(platform.calls.where((call) => call.endsWith('disabled')), [
+          'setNotifiable device-a 180f 2a19 disabled',
+          'setNotifiable device-b 180f 2a19 disabled',
+        ]);
+      },
+      timeout: const Timeout(Duration(seconds: 3)),
+    );
+  }
+
+  test(
+    'disconnect during recovery does not enable a retired subscription',
+    () async {
+      final gate = Completer<void>();
+      final platform = FakeQuickBluePlatform(
+        setNotifiableError: const QuickBlueSecurityException(
+          reason: QuickBlueSecurityErrorReason.insufficientAuthentication,
+          nativeDomain: 'test',
+          nativeCode: 5,
+          operation: 'setNotifiable',
+          message: 'Pair',
+        ),
+        securityRecoveryResult: QuickBlueSecurityRecoveryResult.recovered,
+        securityRecoveryCompleter: gate,
+      );
+      addTearDown(platform.dispose);
+      final device = platform.device('device-a');
+      final old = device
+          .characteristic('180f', '2a19')
+          .notifications()
+          .listen((_) {});
+      await pumpEventQueue();
+      expect(platform.calls.last, contains('performSecurityRecovery'));
+      await device.disconnect();
+      platform.setNotifiableError = null;
+      gate.complete();
+      await pumpEventQueue();
+      await old.cancel();
+      expect(
+        platform.calls.where((call) => call.startsWith('setNotifiable')),
+        hasLength(1),
+      );
+    },
+  );
+
+  for (final (delayed, cancel) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
+    test('terminal notification setup failure permits retry '
+        '(delayed: $delayed, explicit cancellation: $cancel)', () async {
       final error = StateError('terminal setup failure');
       final enable = Completer<void>();
       final platform = FakeQuickBluePlatform(
@@ -26,12 +170,13 @@ void main() {
       final subscription = characteristic.notifications().listen(
         events.add,
         onError: (Object failure) => events.add(failure),
-        onDone: () {
-          events.add('done');
-          done.complete();
-        },
+        onDone: cancel
+            ? null
+            : () {
+                events.add('done');
+                done.complete();
+              },
       );
-      // Cleanup is not part of the asserted settlement: never cancel before done.
       addTearDown(subscription.cancel);
       await pumpEventQueue();
       if (delayed) {
@@ -48,14 +193,18 @@ void main() {
       await pumpEventQueue();
       expect(events.whereType<StateError>(), <Object>[error]);
       expect(platform.calls, hasLength(1));
-      await done.future.timeout(const Duration(seconds: 2));
+      if (cancel) {
+        await subscription.cancel();
+      } else {
+        await done.future.timeout(const Duration(seconds: 2));
+      }
       await pumpEventQueue();
-      expect(events, <Object>[error, 'done']);
+      expect(events, <Object>[error, if (!cancel) 'done']);
       expect(platform.calls, <String>[
         'setNotifiable device-a service-a characteristic-a notification',
       ]);
 
-      // An automatically closed failed stream owns no claim; retry is independent.
+      // A failed subscription owns no claim, even without explicit cancellation.
       platform.setNotifiableError = null;
       final retry = characteristic.notifications().listen((_) {});
       await pumpEventQueue();
@@ -68,9 +217,13 @@ void main() {
     });
   }
 
-  for (final succeeds in <bool>[true, false]) {
+  for (final (succeeds, buffered) in [
+    (true, true),
+    (false, true),
+    (true, false),
+  ]) {
     test('cancelled pending notification setup settles its claim '
-        '(success: $succeeds)', () async {
+        '(success: $succeeds, buffered: $buffered)', () async {
       final enable = Completer<void>();
       final disable = Completer<void>();
       final platform = FakeQuickBluePlatform(
@@ -83,17 +236,19 @@ void main() {
       final events = <Object>[];
       final subscription = characteristic.notifications().listen(
         events.add,
-        onError: (Object error) => events.add(error),
+        onError: buffered ? events.add : null,
         onDone: () => events.add('done'),
       );
       await pumpEventQueue();
-      platform.handleCharacteristicValueChanged(
-        'device-a',
-        'service-a',
-        'characteristic-a',
-        Uint8List.fromList(<int>[2]),
-      );
-      await pumpEventQueue();
+      if (buffered) {
+        platform.handleCharacteristicValueChanged(
+          'device-a',
+          'service-a',
+          'characteristic-a',
+          Uint8List.fromList(<int>[2]),
+        );
+        await pumpEventQueue();
+      }
       var cancelled = false;
       final cancellation = subscription.cancel().then((_) => cancelled = true);
       await pumpEventQueue();
@@ -116,7 +271,6 @@ void main() {
       await cancellation.timeout(const Duration(seconds: 2));
       await subscription.cancel();
       await pumpEventQueue();
-      expect(cancelled, isTrue);
       expect(events, isEmpty);
       expect(platform.calls, <String>[
         'setNotifiable device-a service-a characteristic-a notification',
@@ -157,14 +311,19 @@ void main() {
       await done.future.timeout(const Duration(seconds: 2));
       await pumpEventQueue();
       expect(events, <Matcher>[
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.invalidState,
-        ),
+        isA<QuickBlueException>()
+            .having(
+              (error) => error.code,
+              'code',
+              QuickBlueErrorCode.invalidState,
+            )
+            .having((error) => error.operation, 'operation', 'notifications'),
         equals('done'),
       ]);
-      expect(platform.calls, hasLength(1));
+      await conflict.cancel();
+      expect(platform.calls, <String>[
+        'setNotifiable device-a service-a characteristic-a notification',
+      ]);
       platform.handleCharacteristicValueChanged(
         'device-a',
         'service-a',
@@ -214,32 +373,6 @@ void main() {
       expect(platform.calls, <String>[
         'setNotifiable device-a service-a characteristic-a notification',
         'setNotifiable device-a service-a characteristic-a disabled',
-      ]);
-    },
-  );
-
-  test(
-    'BluetoothCharacteristic notifications emits notify setup errors',
-    () async {
-      final error = StateError('notify failed');
-      final platform = FakeQuickBluePlatform(setNotifiableError: error);
-      addTearDown(platform.dispose);
-
-      final characteristic = platform
-          .device('device-a')
-          .characteristic('service-a', 'characteristic-a');
-      final errors = <Object>[];
-      final subscription = characteristic.notifications().listen(
-        (_) {},
-        onError: errors.add,
-      );
-
-      await pumpEventQueue();
-      await subscription.cancel();
-
-      expect(errors, <Object>[error]);
-      expect(platform.calls, <String>[
-        'setNotifiable device-a service-a characteristic-a notification',
       ]);
     },
   );
@@ -322,52 +455,6 @@ void main() {
   );
 
   test(
-    'BluetoothCharacteristic notifications disables after pending enable',
-    () async {
-      final enableNotify = Completer<void>();
-      final disableNotify = Completer<void>();
-      final platform = FakeQuickBluePlatform(
-        setNotifiableCompletions: <Completer<void>>[
-          enableNotify,
-          disableNotify,
-        ],
-      );
-      addTearDown(platform.dispose);
-
-      final characteristic = platform
-          .device('device-a')
-          .characteristic('service-a', 'characteristic-a');
-
-      final subscription = characteristic.notifications().listen((_) {});
-      await pumpEventQueue();
-
-      final cancel = subscription.cancel();
-      var cancelCompleted = false;
-      final cancelCompletedFuture = cancel.then((_) => cancelCompleted = true);
-      await pumpEventQueue();
-
-      expect(platform.calls, <String>[
-        'setNotifiable device-a service-a characteristic-a notification',
-      ]);
-      expect(cancelCompleted, isFalse);
-
-      enableNotify.complete();
-      await pumpEventQueue();
-
-      expect(platform.calls, <String>[
-        'setNotifiable device-a service-a characteristic-a notification',
-        'setNotifiable device-a service-a characteristic-a disabled',
-      ]);
-      expect(cancelCompleted, isFalse);
-
-      disableNotify.complete();
-      await cancelCompletedFuture;
-
-      expect(cancelCompleted, isTrue);
-    },
-  );
-
-  test(
     'BluetoothCharacteristic notifications share native listener ownership',
     () async {
       final platform = FakeQuickBluePlatform();
@@ -416,78 +503,6 @@ void main() {
         'setNotifiable device-a service-a characteristic-a notification',
         'setNotifiable device-a service-a characteristic-a disabled',
       ]);
-    },
-  );
-
-  test(
-    'BluetoothCharacteristic notifications can retry failed setup',
-    () async {
-      final error = StateError('notify failed');
-      final platform = FakeQuickBluePlatform(setNotifiableError: error);
-      addTearDown(platform.dispose);
-      final characteristic = platform
-          .device('device-a')
-          .characteristic('service-a', 'characteristic-a');
-
-      final errors = <Object>[];
-      final failedSubscription = characteristic.notifications().listen(
-        (_) {},
-        onError: errors.add,
-      );
-      await pumpEventQueue();
-      await failedSubscription.cancel();
-      expect(errors, <Object>[error]);
-
-      platform.setNotifiableError = null;
-      final retrySubscription = characteristic.notifications().listen((_) {});
-      await pumpEventQueue();
-      await retrySubscription.cancel();
-
-      expect(platform.calls, <String>[
-        'setNotifiable device-a service-a characteristic-a notification',
-        'setNotifiable device-a service-a characteristic-a notification',
-        'setNotifiable device-a service-a characteristic-a disabled',
-      ]);
-    },
-  );
-
-  test(
-    'BluetoothCharacteristic rejects conflicting notification properties',
-    () async {
-      final platform = FakeQuickBluePlatform();
-      addTearDown(platform.dispose);
-      final characteristic = platform
-          .device('device-a')
-          .characteristic('service-a', 'characteristic-a');
-
-      final notificationSubscription = characteristic.notifications().listen(
-        (_) {},
-      );
-      await pumpEventQueue();
-
-      final errors = <Object>[];
-      final indicationSubscription = characteristic
-          .notifications(bleInputProperty: BleInputProperty.indication)
-          .listen((_) {}, onError: errors.add);
-      await pumpEventQueue();
-      await indicationSubscription.cancel();
-
-      expect(
-        errors.single,
-        isA<QuickBlueException>()
-            .having(
-              (error) => error.code,
-              'code',
-              QuickBlueErrorCode.invalidState,
-            )
-            .having((error) => error.operation, 'operation', 'notifications'),
-      );
-      expect(platform.calls, <String>[
-        'setNotifiable device-a service-a characteristic-a notification',
-      ]);
-
-      await notificationSubscription.cancel();
-      expect(platform.calls.last, contains('disabled'));
     },
   );
 
