@@ -4,7 +4,7 @@ title: "Verify repository changes"
 description: "Select package, native and hardware checks and record precise evidence."
 tags: ["development", "testing", "ci"]
 
-sources: [{"id": "source1", "resource": "../.github/workflows/ci.yml"}, {"id": "source2", "resource": "../AGENTS.md"}, {"id": "source3", "resource": "../CONTRIBUTING.md"}, {"id": "source4", "resource": "../scripts/publish-packages.sh"}, {"id": "source5", "resource": "../scripts/windows-integration-test.sh"}, {"id": "site-tests", "resource": "../scripts/test_check_docs_site.py"}, {"id": "release-tests", "resource": "../scripts/test_publish_packages.py"}, {"id": "consumer-tests", "resource": "../scripts/test_check_linux_consumer.py"}, {"id": "maintenance-ci", "resource": "../.github/workflows/docs.yml"}, {"id": "linux-dev", "resource": "../quick_blue_linux/pubspec.yaml"}, {"id": "linux-generator", "resource": "../quick_blue_linux/ffigen.yaml"}]
+sources: [{"id": "source1", "resource": "../.github/workflows/ci.yml"}, {"id": "source2", "resource": "../AGENTS.md"}, {"id": "source3", "resource": "../CONTRIBUTING.md"}, {"id": "source4", "resource": "../scripts/check-package-versions.sh"}, {"id": "source5", "resource": "../scripts/windows-integration-test.sh"}, {"id": "site-tests", "resource": "../scripts/test_check_docs_site.py"}, {"id": "release-tests", "resource": "../scripts/test_check_package_versions.py"}, {"id": "consumer-tests", "resource": "../scripts/test_check_linux_consumer.py"}, {"id": "maintenance-ci", "resource": "../.github/workflows/docs.yml"}, {"id": "linux-dev", "resource": "../quick_blue_linux/pubspec.yaml"}, {"id": "linux-generator", "resource": "../quick_blue_linux/ffigen.yaml"}]
 ---
 
 # Verify repository changes
@@ -163,18 +163,17 @@ duplicates, rendered pages, anchors, missing targets, absolute/encoded project
 prefix escapes, resolved dot-segment/encoded/relative traversal, file and directory
 symlink escapes (where supported), valid parent-relative links and search assets.
 Release fixtures check version/constraint drift,
-malformed version values, dependency membership and usage errors before a logging
-Dart stand-in can run.
+malformed version values and dependency membership.
 
 Consumer fixtures mock command execution and synthesize package graphs/configs;
 they check Git dependency quoting/overrides, isolated roots and dependencies,
 transitive bluez, cache locations and the initially empty cache. They never invoke
-Flutter or Git. Their printed PASS lines are not actual build evidence. Release
-fixtures never publish; no fixture needs network or a VM. Explicit validation
+Flutter or Git. Their printed PASS lines are not actual build evidence. No
+fixture needs network or a VM. Explicit validation
 failures remain enabled under `-O`.
 
 These tests prove only executed maintenance-tool success/failure behavior, not
-semantic documentation correctness, external deployment, package publication or
+semantic documentation correctness, external deployment or
 native/hardware behavior. Real consumer builds remain a separate check using
 `python3 scripts/check-linux-consumer.py`; see [maintenance](maintenance.md) for
 the real documentation validation chain.
@@ -215,7 +214,7 @@ consumer cache. Each external consumer is analyzed and built for Linux.
 | Android Kotlin | `(cd quick_blue/example/android && ./gradlew :quick_blue:testDebugUnitTest)` |
 | Windows ownership | Native CMake/CTest target on Windows (CI `build-windows`) |
 | Linux external Git consumers | `python3 scripts/check-linux-consumer.py` (isolated consumers, initially empty Pub caches; requires Flutter Linux tools, Git and Pub network access, not BLE hardware) |
-| Release metadata | `scripts/publish-packages.sh --dry-run`; CI also checks the current-version changelog heading |
+| Release metadata | `scripts/check-package-versions.sh`; CI also checks the current-version changelog heading |
 | Documentation | [Maintenance checks](maintenance.md), source review, and site build when configured |
 
 Darwin's Linux type-check harness uses signature-faithful stubs; it does not prove
