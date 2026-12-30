@@ -18,6 +18,12 @@
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
+- Clean up Windows notification writes that outlive their requesting engine.
+- On Windows, return the requested read even during notifications, await radio
+  state and enumerate system connections. Correct 128-bit advertisement UUIDs
+  and validate manufacturer IDs. Retire stale connection attempts and GATT
+  work, preserve access errors and allow notification retries after failure
+  or service changes.
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 
