@@ -448,7 +448,8 @@ jobs:
     name: Build ${{ matrix.target }}
     needs: changes
     if: ${{ needs.changes.outputs.validate == 'true' && needs.changes.outputs.darwin == 'true' && vars.SKIP_HOSTED_PLATFORM_BUILDS != 'true' }}
-    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-latest"') }}
+    # Use the Intel pool when no runner is configured. Hosted ARM64 jobs can expire in the queue.
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-26-intel"') }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
