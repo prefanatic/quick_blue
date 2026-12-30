@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Reduce native buffer allocation when Linux L2CAP writes span multiple packets.
+
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 

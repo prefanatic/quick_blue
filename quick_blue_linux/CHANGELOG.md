@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Stage one outgoing L2CAP chunk at a time, including after a stalled write.
+
 - Map BlueZ authorization failures into cross-platform security recovery.
 - Apply service-data UUID and payload-prefix filters to scan results.
 - Share BlueZ connections across Flutter engines using serialized per-engine
