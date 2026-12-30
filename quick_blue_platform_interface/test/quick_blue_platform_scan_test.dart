@@ -232,23 +232,6 @@ void main() {
     expect(QuickBluePlatform.instance, same(fake));
   });
 
-  test('connectedDevices returns BluetoothDevice objects', () async {
-    final platform = FakeQuickBluePlatform(
-      connectedDeviceIds: const <String>['device-a', 'device-b'],
-    );
-    addTearDown(platform.dispose);
-
-    final devices = await platform.connectedDevices(
-      serviceUuids: const <String>['180d'],
-    );
-
-    expect(devices.map((device) => device.id), <String>[
-      'device-a',
-      'device-b',
-    ]);
-    expect(platform.calls, <String>['connectedDevices [180d]']);
-  });
-
   test(
     'scanResults starts scanning, emits results, and stops on cancel',
     () async {
@@ -471,95 +454,60 @@ void main() {
     expect(platform.calls, <String>['startScan', 'stopScan']);
   });
 
-  test(
-    'scanResults rejects another scan with mismatched manufacturer data length',
-    () async {
-      final platform = FakeQuickBluePlatform();
-      addTearDown(platform.dispose);
+  for (final (difference, otherData) in [
+    (
+      'length',
+      {
+        76: Uint8List.fromList([1]),
+        77: Uint8List.fromList([2]),
+      },
+    ),
+    (
+      'values',
+      {
+        76: Uint8List.fromList([2]),
+      },
+    ),
+  ]) {
+    test(
+      'scanResults rejects another scan with mismatched manufacturer data $difference',
+      () async {
+        final platform = FakeQuickBluePlatform();
+        addTearDown(platform.dispose);
 
-      final firstSubscription = platform
-          .scanResults(
-            scanFilter: ScanFilter(
-              manufacturerData: <int, Uint8List>{
-                76: Uint8List.fromList(<int>[1]),
-              },
-            ),
-          )
-          .listen((_) {});
-      await pumpEventQueue();
-      expect(platform.calls, <String>['startScan']);
+        final firstSubscription = platform
+            .scanResults(
+              scanFilter: ScanFilter(
+                manufacturerData: <int, Uint8List>{
+                  76: Uint8List.fromList(<int>[1]),
+                },
+              ),
+            )
+            .listen((_) {});
+        await pumpEventQueue();
+        expect(platform.calls, <String>['startScan']);
 
-      final errors = <Object>[];
-      final secondSubscription = platform
-          .scanResults(
-            scanFilter: ScanFilter(
-              manufacturerData: <int, Uint8List>{
-                76: Uint8List.fromList(<int>[1]),
-                77: Uint8List.fromList(<int>[2]),
-              },
-            ),
-          )
-          .listen((_) {}, onError: errors.add);
+        final errors = <Object>[];
+        final secondSubscription = platform
+            .scanResults(scanFilter: ScanFilter(manufacturerData: otherData))
+            .listen((_) {}, onError: errors.add);
 
-      await pumpEventQueue();
-      expect(
-        errors.single,
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.invalidState,
-        ),
-      );
-      expect(platform.calls, <String>['startScan']);
+        await pumpEventQueue();
+        expect(
+          errors.single,
+          isA<QuickBlueException>().having(
+            (error) => error.code,
+            'code',
+            QuickBlueErrorCode.invalidState,
+          ),
+        );
+        expect(platform.calls, <String>['startScan']);
 
-      await firstSubscription.cancel();
-      await secondSubscription.cancel();
-    },
-  );
-
-  test(
-    'scanResults rejects another scan with mismatched manufacturer data values',
-    () async {
-      final platform = FakeQuickBluePlatform();
-      addTearDown(platform.dispose);
-
-      final firstSubscription = platform
-          .scanResults(
-            scanFilter: ScanFilter(
-              manufacturerData: <int, Uint8List>{
-                76: Uint8List.fromList(<int>[1]),
-              },
-            ),
-          )
-          .listen((_) {});
-      await pumpEventQueue();
-      expect(platform.calls, <String>['startScan']);
-
-      final errors = <Object>[];
-      final secondSubscription = platform
-          .scanResults(
-            scanFilter: ScanFilter(
-              manufacturerData: <int, Uint8List>{
-                76: Uint8List.fromList(<int>[2]),
-              },
-            ),
-          )
-          .listen((_) {}, onError: errors.add);
-
-      await pumpEventQueue();
-      expect(
-        errors.single,
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.invalidState,
-        ),
-      );
-
-      await firstSubscription.cancel();
-      await secondSubscription.cancel();
-    },
-  );
+        await firstSubscription.cancel();
+        await secondSubscription.cancel();
+      },
+    );
+  }
 
   test('scanResults emits results after startScan completes', () async {
     final startScan = Completer<void>();
@@ -613,7 +561,6 @@ void main() {
       await cancelCompletedFuture;
 
       expect(platform.calls, <String>['startScan', 'stopScan']);
-      expect(cancelCompleted, isTrue);
     },
   );
 

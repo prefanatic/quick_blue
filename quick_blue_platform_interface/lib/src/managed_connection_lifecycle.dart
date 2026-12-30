@@ -163,9 +163,13 @@ class _ManagedConnection {
 
         var attempt = 1;
         while (true) {
-          await _untilStopped(
-            Future<void>.delayed(policy.delayForAttempt(attempt)),
-          );
+          final delay = Completer<void>();
+          final timer = Timer(policy.delayForAttempt(attempt), delay.complete);
+          try {
+            await _untilStopped(delay.future);
+          } finally {
+            timer.cancel();
+          }
           try {
             await _connectOnce();
             break;

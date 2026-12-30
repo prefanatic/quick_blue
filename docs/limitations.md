@@ -91,8 +91,7 @@ test authentication. Real scanning, pairing, GATT delivery, service-account
 permissions and physical Zero 2 W memory use/throughput remain untested.
 ARM64 library loading can be checked separately with the
 [QEMU verifier](testing.md#arm64-build-and-controlled-runtime); it does not test
-radio or kernel behavior. The [publication metadata issue](install.md#publication-compatibility-limit)
-also prevents a hosted release.
+radio or kernel behavior.
 
 
 - Runtime BLE multi-engine suites exist for Android and iOS. Other ownership

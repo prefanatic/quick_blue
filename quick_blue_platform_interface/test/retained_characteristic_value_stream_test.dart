@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:quick_blue_platform_interface/src/characteristic_lifecycle.dart';
 import 'package:test/test.dart';
 
 import 'test_support/fake_quick_blue_platform.dart';
@@ -78,6 +79,23 @@ void main() {
       );
       await pumpEventQueue();
       expect(received, ['callback 1', 'callback 2', 'global 1', 'global 2']);
+    },
+  );
+
+  test(
+    'raw value routing only registers controllers while listening',
+    () async {
+      final routing = CharacteristicLifecycleCoordinator(
+        setNotifiable: (_, _, _, _) async {},
+        setNotifiableWithSecurityRecovery: (_, _, _, _, _) async {},
+      );
+      final retained = routing.valueStreamFor('device-a', '180f', '2a19');
+      routing.valueStreamFor('device-b', '180f', '2a19');
+      expect(routing.activeValueKeyCount, 0);
+      final listener = retained.listen((_) {});
+      expect(routing.activeValueKeyCount, 1);
+      await listener.cancel();
+      expect(routing.activeValueKeyCount, 0);
     },
   );
 

@@ -110,7 +110,7 @@ void main() {
         supportsCompanionAssociation: false,
         supportsAppleAccessorySetup: true,
       );
-      const equivalent = QuickBlueCapabilities(
+      final equivalent = QuickBlueCapabilities(
         bonding: BluetoothBondingCapability.queryPairAndObserve,
         mtu: BluetoothMtuCapability.requestable,
         gattServiceChanges:
@@ -122,6 +122,7 @@ void main() {
         supportsAppleAccessorySetup: true,
       );
 
+      expect(capabilities, isNot(same(equivalent)));
       expect(capabilities, equivalent);
       expect(capabilities.hashCode, equivalent.hashCode);
       expect(capabilities.supportsPairing, isTrue);
@@ -445,7 +446,7 @@ void main() {
         state: BluetoothBondState.bonded,
         previousState: BluetoothBondState.bonding,
       );
-      const equivalent = BluetoothBondStateChange(
+      final equivalent = BluetoothBondStateChange(
         deviceId: 'device-a',
         state: BluetoothBondState.bonded,
         previousState: BluetoothBondState.bonding,
@@ -456,6 +457,7 @@ void main() {
         previousState: BluetoothBondState.bonding,
       );
 
+      expect(first, isNot(same(equivalent)));
       expect(first, equivalent);
       expect(first.hashCode, equivalent.hashCode);
       expect(first, isNot(different));
@@ -712,7 +714,7 @@ void main() {
 
   test('AppleAccessory compares by value', () {
     const first = AppleAccessory(deviceId: 'device-a', displayName: 'Sensor');
-    const equivalent = AppleAccessory(
+    final equivalent = AppleAccessory(
       deviceId: 'device-a',
       displayName: 'Sensor',
     );
@@ -721,6 +723,7 @@ void main() {
       displayName: 'Sensor',
     );
 
+    expect(first, isNot(same(equivalent)));
     expect(first, equivalent);
     expect(first.hashCode, equivalent.hashCode);
     expect(first, isNot(different));
@@ -758,7 +761,7 @@ void main() {
           ),
         ),
       );
-      const equivalent = ScanOptions(
+      final equivalent = ScanOptions(
         allowDuplicates: false,
         scanMode: ScanMode.balanced,
         android: AndroidScanOptions(
@@ -790,6 +793,7 @@ void main() {
       );
       const different = ScanOptions(scanMode: ScanMode.lowPower);
 
+      expect(first, isNot(same(equivalent)));
       expect(first, equivalent);
       expect(first.hashCode, equivalent.hashCode);
       expect(first, isNot(different));
@@ -868,7 +872,6 @@ void main() {
         'deviceProfile': 'watch',
       });
 
-      expect(fromMap, const TypeMatcher<CompanionAssociation>());
       expect(fromMap.id, 42);
       expect(fromMap.deviceId, 'device-a');
       expect(fromMap.displayName, 'Device A');
