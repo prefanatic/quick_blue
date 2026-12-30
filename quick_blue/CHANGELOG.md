@@ -24,6 +24,8 @@
   and validate manufacturer IDs. Retire stale connection attempts and GATT
   work, preserve access errors and allow notification retries after failure
   or service changes.
+- Refresh the BLE explorer when the GATT database changes. Ignore late results
+  after switching devices, disconnecting or restarting notifications.
 
 - Disable pub.dev publishing for all seven packages. Install from Git using
   the same revision for each package.

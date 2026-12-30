@@ -42,9 +42,10 @@ class BleGattSession {
     _notificationSubscriptions[key] = subscription;
   }
 
-  void removeNotification(String key) {
-    _notificationSubscriptions.remove(key);
-  }
+  bool ownsNotification(
+    String key,
+    StreamSubscription<Uint8List> subscription,
+  ) => identical(_notificationSubscriptions[key], subscription);
 
   void setLatestValue(String key, Uint8List value) {
     latestValues[key] = value;
@@ -53,9 +54,11 @@ class BleGattSession {
   Future<void> cancelNotifications() async {
     final subscriptions = _notificationSubscriptions.values.toList();
     _notificationSubscriptions.clear();
-    for (final subscription in subscriptions) {
-      await subscription.cancel();
-    }
+    // Release every claim even when one cancellation fails. Future.wait also
+    // observes every error, rather than abandoning later subscriptions.
+    await Future.wait(
+      subscriptions.map((subscription) => Future.sync(subscription.cancel)),
+    );
   }
 
   void replaceServices(Iterable<BluetoothService> discoveredServices) {
