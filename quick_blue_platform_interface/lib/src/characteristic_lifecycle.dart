@@ -31,8 +31,9 @@ class CharacteristicLifecycleCoordinator {
   )
   setNotifiableWithSecurityRecovery;
 
-  final _valueController =
-      StreamController<BluetoothCharacteristicValue>.broadcast();
+  final _values = DeviceValueStream._(
+    StreamController<BluetoothCharacteristicValue>.broadcast(),
+  );
   // Retained streams can become active alongside a newer getter's controller.
   // Track each controller so neither re-listening nor cancellation evicts peers.
   final _valueStreams =
@@ -40,8 +41,7 @@ class CharacteristicLifecycleCoordinator {
   final _activeNotifications = <_CharacteristicValueKey, _ActiveNotification>{};
   final _notificationLifecycles = <_CharacteristicValueKey, Future<void>>{};
 
-  Stream<BluetoothCharacteristicValue> get valueStream =>
-      _valueController.stream;
+  Stream<BluetoothCharacteristicValue> get valueStream => _values;
 
   Stream<Uint8List> valueStreamFor(
     String deviceId,
@@ -257,16 +257,7 @@ class CharacteristicLifecycleCoordinator {
       _dispatchLegacyValue(deviceId, characteristicId, value);
     }
 
-    if (_valueController.hasListener) {
-      _valueController.add(
-        BluetoothCharacteristicValue(
-          deviceId: deviceId,
-          serviceId: serviceId,
-          characteristicId: characteristicId,
-          value: value,
-        ),
-      );
-    }
+    _values._emit(deviceId, serviceId, characteristicId, value);
   }
 
   void _dispatchLegacyValue(
@@ -329,4 +320,51 @@ class _ActiveNotification {
 
   final BleInputProperty bleInputProperty;
   var listenerCount = 1;
+}
+
+/// The default global stream can also route events by device. Custom platform
+/// streams keep their own data, error and completion semantics.
+@internal
+class DeviceValueStream extends StreamView<BluetoothCharacteristicValue> {
+  DeviceValueStream._(this._all) : super(_all.stream);
+
+  final StreamController<BluetoothCharacteristicValue> _all;
+  final _routes =
+      <String, Set<StreamController<BluetoothCharacteristicValue>>>{};
+
+  Stream<BluetoothCharacteristicValue> forDevice(String deviceId) {
+    // A retained stream may be listened to again alongside a fresh getter.
+    late final StreamController<BluetoothCharacteristicValue> controller;
+    controller = StreamController<BluetoothCharacteristicValue>.broadcast(
+      onListen: () => (_routes[deviceId] ??= {}).add(controller),
+      onCancel: () {
+        final routes = _routes[deviceId]!;
+        routes.remove(controller);
+        if (routes.isEmpty) _routes.remove(deviceId);
+      },
+    );
+    return controller.stream;
+  }
+
+  void _emit(
+    String deviceId,
+    String serviceId,
+    String characteristicId,
+    Uint8List value,
+  ) {
+    final routes = _routes[deviceId];
+    if (!_all.hasListener && routes == null) return;
+    final event = BluetoothCharacteristicValue(
+      deviceId: deviceId,
+      serviceId: serviceId,
+      characteristicId: characteristicId,
+      value: value,
+    );
+    if (_all.hasListener) _all.add(event);
+    if (routes != null) {
+      for (final route in routes) {
+        route.add(event);
+      }
+    }
+  }
 }

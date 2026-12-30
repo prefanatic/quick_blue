@@ -115,6 +115,13 @@ Bluetooth readiness or native/hardware notification delivery.[^routing][^settlem
 
 ## Raw value streams are reusable
 
+Use `device.characteristicValueStream` to observe all characteristics for one
+device. The default platform routes updates only to listeners for that device
+and to global listeners. Each stream receives events in order. The final
+cancellation removes the device stream's route, and listening again restores
+it without replaying missed events. A platform that overrides the global
+stream still supplies the source for device filtering.[^routing]
+
 `characteristic.valueStream` is a broadcast stream for raw value updates. Retain
 the returned stream if convenient: after cancelling its final subscription, you
 can listen to that same stream again and receive newly arriving matching values.
