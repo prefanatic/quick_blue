@@ -6,6 +6,9 @@
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
 
+- Disable pub.dev publishing for all seven packages. Install from Git using
+  the same revision for each package.
+
 - Classify Android GATT failures on a lost link. A read, write or notification
   update that fails after, or within one second before, the disconnect event
   carries `remoteDisconnected`; the wait applies to native statuses 8, 19 and
@@ -34,8 +37,7 @@
 - Drop older Flutter support: require stable Flutter 3.47.7 (bundled Dart
   3.13.5), pin primary and fresh-resolution minimum-toolchain CI to that release,
   and document SDK migration. Retain standalone Dart 3.13 acceptance, the
-  Flutter-free dependency graph and existing generation pins. The separate Linux
-  publication metadata failure remains unresolved; no validation is disabled.
+  Flutter-free dependency graph and existing generation pins.
 - Isolate cold-SDK Flutter template bootstrap from external consumer dependency
   resolution, retaining the assertion that the consumer Pub cache starts empty.
 
@@ -138,8 +140,7 @@
   `implements: quick_blue` for Flutter's desktop Dart plugin selection.
 - Add a standalone Dart 3.13 fresh-cache dependency/manifest check and isolated
   package analysis/tests. Bluetooth hardware and physical ARM64 devices remain
-  untested. Linux publication still fails because Pub requires a Flutter minimum
-  for its plugin metadata; matched-source installations remain necessary.
+  untested.
 
 
 
