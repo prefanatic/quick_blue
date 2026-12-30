@@ -16,7 +16,6 @@ class ServiceDiscoveryLifecycleCoordinator {
 
   final _serviceController = StreamController<BluetoothService>.broadcast();
   final _completeController = StreamController<String>.broadcast();
-  final _eventController = StreamController<ServiceDiscoveryEvent>.broadcast();
   final _pendingDiscoveries = <String, _ServiceDiscoveryOperation>{};
 
   Stream<BluetoothService> get serviceStream => _serviceController.stream;
@@ -41,12 +40,16 @@ class ServiceDiscoveryLifecycleCoordinator {
       characteristicDetails: details,
     );
 
-    _eventController.add(ServiceDiscoveredEvent(deviceId, service));
+    _pendingDiscoveries[deviceId]?.events.add(
+      ServiceDiscoveredEvent(deviceId, service),
+    );
     _serviceController.add(service);
   }
 
   void handleComplete(String deviceId) {
-    _eventController.add(ServiceDiscoveryCompleteEvent(deviceId));
+    _pendingDiscoveries[deviceId]?.events.add(
+      ServiceDiscoveryCompleteEvent(deviceId),
+    );
     _completeController.add(deviceId);
   }
 
@@ -87,9 +90,7 @@ class ServiceDiscoveryLifecycleCoordinator {
       message: message,
     );
     operation.cancel(error);
-    _eventController.add(
-      _ServiceDiscoveryCancelledEvent(deviceId, operation, error),
-    );
+    operation.events.add(_ServiceDiscoveryCancelledEvent(deviceId, error));
   }
 
   Future<List<BluetoothService>> discover(String deviceId) {
@@ -107,6 +108,7 @@ class ServiceDiscoveryLifecycleCoordinator {
         if (identical(_pendingDiscoveries[deviceId], operation)) {
           _pendingDiscoveries.remove(deviceId);
         }
+        await operation.events.close();
       }
     }();
     return operation.completed;
@@ -117,7 +119,7 @@ class ServiceDiscoveryLifecycleCoordinator {
     _ServiceDiscoveryOperation operation,
   ) async {
     final services = <BluetoothService>[];
-    final events = StreamQueue(_events(deviceId));
+    final events = StreamQueue(operation.events.stream);
 
     try {
       await operation.untilCancelled(startDiscovery(deviceId));
@@ -128,13 +130,8 @@ class ServiceDiscoveryLifecycleCoordinator {
             services.add(service);
           case ServiceDiscoveryCompleteEvent():
             return List<BluetoothService>.unmodifiable(services);
-          case _ServiceDiscoveryCancelledEvent(
-            :final cancelledOperation,
-            :final error,
-          ):
-            if (identical(cancelledOperation, operation)) {
-              throw error;
-            }
+          case _ServiceDiscoveryCancelledEvent(:final error):
+            throw error;
         }
       }
 
@@ -150,16 +147,15 @@ class ServiceDiscoveryLifecycleCoordinator {
       await events.cancel();
     }
   }
-
-  Stream<ServiceDiscoveryEvent> _events(String deviceId) {
-    return _eventController.stream.where((event) => event.deviceId == deviceId);
-  }
 }
 
 class _ServiceDiscoveryOperation {
   _ServiceDiscoveryOperation(this.deviceId);
 
   final String deviceId;
+  // The queue listens before starting native work, including synchronous
+  // callbacks. A broadcast controller drops events outside its subscription.
+  final events = StreamController<ServiceDiscoveryEvent>.broadcast();
   final CancellationSignal _signal = CancellationSignal();
   QuickBlueException? _cancellationError;
   late final Future<List<BluetoothService>> completed;
@@ -192,12 +188,7 @@ class _ServiceDiscoveryOperation {
 }
 
 class _ServiceDiscoveryCancelledEvent extends ServiceDiscoveryEvent {
-  const _ServiceDiscoveryCancelledEvent(
-    super.deviceId,
-    this.cancelledOperation,
-    this.error,
-  );
+  const _ServiceDiscoveryCancelledEvent(super.deviceId, this.error);
 
-  final _ServiceDiscoveryOperation cancelledOperation;
   final QuickBlueException error;
 }

@@ -30,6 +30,9 @@
   and document SDK migration. Retain standalone Dart 3.13 acceptance, the
   Flutter-free dependency graph and existing generation pins. The separate Linux
   publication metadata failure remains unresolved; no validation is disabled.
+- Route service discovery results directly to the pending device operation.
+  Public discovery streams still report all devices.
+
 - Isolate cold-SDK Flutter template bootstrap from external consumer dependency
   resolution, retaining the assertion that the consumer Pub cache starts empty.
 
