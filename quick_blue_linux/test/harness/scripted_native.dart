@@ -61,6 +61,7 @@ class ScriptedLibc implements Libc {
   final Set<int> liveFds = {};
   final List<int> sent = [];
   void Function()? observe;
+  void Function(int address)? checkReceiveBuffer;
   int result((int, int) value) {
     errnoValue = value.$2;
     return value.$1;
@@ -103,6 +104,7 @@ class ScriptedLibc implements Libc {
 
   @override
   int recv(int fd, ffi.Pointer<ffi.Void> buffer, int count, int flags) {
+    checkReceiveBuffer?.call(buffer.address);
     recvCalls++;
     final received = result(
       recvResults.isNotEmpty

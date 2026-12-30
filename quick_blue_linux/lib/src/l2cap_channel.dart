@@ -30,6 +30,10 @@ class L2capChannel {
   static const int _pollIntervalMs = 20;
   // Leave room for bursts while guaranteeing a turn for timers and close.
   static const int _receiveCallsPerTurn = 256;
+  // Drain 4,096 packets plus a final read without a mandatory poll delay.
+  // A perpetually readable peer must still return to periodic polling.
+  static const int _continuationsPerPoll = 16;
+  static const int _receiveInterruptLimit = 8;
   static const int _sendAttemptsPerChunk = 8;
 
   /// Maximum connect() attempts before giving up, including the retries after a
@@ -311,7 +315,7 @@ class L2capChannel {
     }
   }
 
-  void _pollReadable(Timer timer) {
+  void _pollReadable(Timer timer, [int remaining = _continuationsPerPoll]) {
     // A pending continuation already owns the next batch.
     if (_receiveContinuation != null) return;
     if (_closed || _fd == null) {
@@ -322,17 +326,20 @@ class L2capChannel {
     if (_mtuRefreshPending) {
       _refreshMtu(fd);
     }
-    final bufferPtr = _readBuffer?.cast<ffi.Void>();
-    if (bufferPtr == null) {
+    if (_readBuffer == null) {
       timer.cancel();
       _close();
       return;
     }
 
+    var interruptions = 0;
     receiveLoop:
     for (var calls = 0; calls < _receiveCallsPerTurn && !_closed; calls++) {
+      // MTU refresh can replace the allocation during this batch.
+      final bufferPtr = _readBuffer!.cast<ffi.Void>();
       final received = libc.recv(fd, bufferPtr, _receiveCapacity, MSG_DONTWAIT);
       if (received > 0) {
+        interruptions = 0;
         final data = Uint8List(received);
         data.setAll(0, _readBuffer!.asTypedList(received));
         _eventController.add(
@@ -348,10 +355,10 @@ class L2capChannel {
         }
         // Yield to the event loop without imposing a poll interval on
         // productive bursts. An interrupted last read waits for the next poll.
-        if (calls + 1 == _receiveCallsPerTurn && !_closed) {
+        if (calls + 1 == _receiveCallsPerTurn && remaining > 0 && !_closed) {
           _receiveContinuation = Timer(Duration.zero, () {
             _receiveContinuation = null;
-            _pollReadable(timer);
+            _pollReadable(timer, remaining - 1);
           });
         }
         continue receiveLoop;
@@ -367,6 +374,7 @@ class L2capChannel {
         case L2capRecvOutcome.again:
           break receiveLoop;
         case L2capRecvOutcome.retrySameChunk:
+          if (++interruptions >= _receiveInterruptLimit) return;
           continue receiveLoop;
         case L2capRecvOutcome.fatal:
           timer.cancel();

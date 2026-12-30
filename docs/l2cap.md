@@ -114,7 +114,9 @@ query.[^source3]
 
 Linux polls every 20 ms and processes up to 256 receive calls per event-loop
 turn. If the last call returned data, a zero-delay timer continues the burst
-after yielding. Interrupted or empty final reads wait for the next poll.
+after yielding. A poll starts at most 16 continuations, allowing 4,352
+receive calls across 17 turns. Further reads wait for the next poll, as do
+eight consecutive interruptions, an interrupted final read or EAGAIN.
 Closing the socket cancels any queued continuation. After eight send attempts on
 the same chunk with EINTR or initial EINVAL, the channel releases the temporary
 write buffer and waits 20 ms before resuming at the same offset. This keeps

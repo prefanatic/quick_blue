@@ -388,7 +388,11 @@ before EOF across two event-loop turns. Further tests check that close cancels
 a queued batch and interruptions do not trigger immediate polling. From
 `quick_blue_linux`, run `dart run benchmark/l2cap_receive.dart` for median time
 through EOF over five timed bursts after warm-up. The measurement includes
-the initial poll. These tests cover scripted control flow only.
+the initial poll. For repeated one-byte reads and interruptions, compile
+`benchmark/l2cap_pressure.dart` with `dart compile exe` on Linux and run the
+executable. Compare process CPU microseconds, call counts and timer ticks
+over 500 ms per run, discarding the first sample of each scenario.
+These tests cover scripted control flow only.
 Real syscalls, MTU negotiation and peripheral behavior require separate proof.
 
 ## Report evidence, not assumptions

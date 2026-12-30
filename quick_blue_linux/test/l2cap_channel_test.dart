@@ -176,11 +176,19 @@ void main() {
     });
   }
   final continuations = <Timer>[];
+  var polls = 0;
   Future<BleL2capSocket> openTrackingContinuations() {
+    polls = 0;
     continuations.clear();
     return runZoned(
       () => channel().open(),
       zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, period, callback) {
+          return parent.createPeriodicTimer(zone, period, (timer) {
+            polls++;
+            callback(timer);
+          });
+        },
         createTimer: (self, parent, zone, duration, callback) {
           final timer = parent.createTimer(zone, duration, callback);
           if (duration == Duration.zero) continuations.add(timer);
@@ -233,13 +241,53 @@ void main() {
     }
   });
 
-  test('a full batch of interrupts waits for the next poll', () async {
-    native.recvResults = [...List.filled(256, (-1, L2capErrno.eintr)), (0, 0)];
+  test(
+    'sustained data yields to another poll after 16 continuations',
+    () async {
+      const packets = 17 * 256 + 1;
+      native.recvResults = [...List.filled(packets, (1, 0)), (0, 0)];
+      final socket = await openTrackingContinuations();
+      try {
+        final count = await socket.stream
+            .where((e) => e is BleL2CapSocketEventData)
+            .length
+            .timeout(deadline);
+        expect(count, packets);
+        expect(continuations, hasLength(16));
+        balanced();
+      } finally {
+        socket.sink.close();
+      }
+    },
+  );
+
+  test('receive uses the current allocation after an MTU refresh', () async {
+    native.mtuResult = -1;
+    native.recvResults = [(32, 0), (48, 0), (0, 0)];
+    native.checkReceiveBuffer = (address) =>
+        expect(allocator.live, contains(address));
+    native.observe = () => native.mtuResult = 0;
+    final socket = await channel().open();
+    try {
+      final events = await socket.stream.toList().timeout(deadline);
+      expect(
+        events.whereType<BleL2CapSocketEventData>().map((e) => e.data.length),
+        [32, 48],
+      );
+      balanced();
+    } finally {
+      socket.sink.close();
+    }
+  });
+
+  test('interruptions yield to polling and recover', () async {
+    native.recvResults = [...List.filled(17, (-1, L2capErrno.eintr)), (0, 0)];
     final socket = await openTrackingContinuations();
     try {
       await socket.stream.drain<void>().timeout(deadline);
       expect(continuations, isEmpty);
-      expect(native.recvCalls, 257);
+      expect(native.recvCalls, 18);
+      expect(polls, 3);
       balanced();
     } finally {
       socket.sink.close();
