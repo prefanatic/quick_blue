@@ -32,16 +32,18 @@ Omit `service` only when the UUID identifies one characteristic across the snaps
 Missing or duplicate UUIDs produce `notFound` or `ambiguous`, not an arbitrary pick.
 `hasCharacteristic(uuid, service: ...)` is available for presence checks.
 
-The first lookup scans the snapshot directly. Repeated lookups build a UUID
-index on demand, scoped to the requested service or to the whole snapshot when
-the service is omitted. A whole-snapshot index
-replaces the service-specific indexes and serves both lookup modes.
-Invalidation still rejects new lookups, including cached matches.
+The first lookup scans the snapshot directly. Repeated lookups cache integer
+hashes of canonical UUIDs for the services and characteristics they inspect.
+Every hash hit still requires a UUID comparison. Resolution remains linear in
+the number of entries, with fewer string conversions. The cache lives only as
+long as the immutable snapshot. Invalidation still rejects new lookups.
 
 To measure local lookup costs, run `dart compile exe
 quick_blue_platform_interface/benchmark/gatt_lookup.dart -o /tmp/gatt-lookup`
 from the workspace root, then run `/tmp/gatt-lookup`. The benchmark includes
 snapshot construction and excludes radio traffic and service discovery.
+Run `/tmp/gatt-lookup --rss` to measure process memory growth while holding
+256 snapshots. This includes runtime heap slack.
 
 ## Snapshot-bound submissions
 

@@ -106,20 +106,15 @@ class BluetoothGatt {
     }
   }
 
-  // Build only the requested scope. A lookup under one service should not
-  // normalize characteristics belonging to every other service.
-  _CharacteristicIndex? _allCharacteristics;
-  Map<_UuidKey, _CharacteristicIndex>? _servicesByUuid;
-
-  Map<_UuidKey, _CharacteristicIndex> _indexServices() {
-    final groups = <_UuidKey, List<BluetoothService>>{};
-    for (final service in services) {
-      (groups[_uuidKey(service.uuid)] ??= []).add(service);
-    }
-    return groups.map(
-      (key, group) => MapEntry(key, _CharacteristicIndex(group)),
-    );
-  }
+  // Store only integer fingerprints, never normalized strings or result lists.
+  // The immutable snapshot keeps these positions aligned with discovery order.
+  late final _serviceHashes = [
+    for (final group in services) _uuidHash(group.uuid),
+  ];
+  late final _characteristicHashes = List<List<int>?>.filled(
+    services.length,
+    null,
+  );
 
   bool _searched = false;
 
@@ -142,24 +137,35 @@ class BluetoothGatt {
       ];
     }
 
-    final key = _uuidKey(characteristic);
-    if (service == null) {
-      // Once we have a complete index, service-specific indexes are redundant.
-      _servicesByUuid = null;
-      final index = _allCharacteristics ??= _CharacteristicIndex(services);
-      return index.byUuid[key] ?? const [];
-    }
-    final all = _allCharacteristics;
-    if (all != null) {
-      final matches = all.byUuid[key];
-      if (matches == null) return const [];
-      return [
-        for (final match in matches)
-          if (matchesBluetoothUuid(match.service.uuid, service)) match,
+    final matches = <_BluetoothGattCharacteristic>[];
+    final serviceHash = service == null ? null : _uuidHash(service);
+    final characteristicHash = _uuidHash(characteristic);
+    for (var i = 0; i < services.length; i++) {
+      final group = services[i];
+      if (service != null &&
+          (_serviceHashes[i] != serviceHash ||
+              !matchesBluetoothUuid(group.uuid, service))) {
+        continue;
+      }
+
+      final details = group.characteristicDetails;
+      final hashes = _characteristicHashes[i] ??= [
+        for (final info in details) _uuidHash(info.uuid),
       ];
+      for (var j = 0; j < hashes.length; j++) {
+        // A hash hit is only a candidate, including for malformed identifiers.
+        if (hashes[j] == characteristicHash &&
+            matchesBluetoothUuid(details[j].uuid, characteristic)) {
+          matches.add(
+            _BluetoothGattCharacteristic(
+              service: group,
+              characteristic: details[j],
+            ),
+          );
+        }
+      }
     }
-    final groups = _servicesByUuid ??= _indexServices();
-    return groups[_uuidKey(service)]?.byUuid[key] ?? const [];
+    return matches;
   }
 
   _BluetoothGattCharacteristic _resolveCharacteristic(
@@ -227,32 +233,4 @@ class _BluetoothGattCharacteristic {
   final BluetoothCharacteristicInfo characteristic;
 }
 
-// Keep keys local to this snapshot. Unknown identifiers match verbatim.
-typedef _UuidKey = (bool, String);
-
-_UuidKey _uuidKey(String uuid) {
-  final canonical = canonicalBluetoothUuid(uuid);
-  return (canonical != null, canonical ?? uuid);
-}
-
-class _CharacteristicIndex {
-  _CharacteristicIndex(this.services);
-
-  final List<BluetoothService> services;
-  late final byUuid = _build();
-
-  Map<_UuidKey, List<_BluetoothGattCharacteristic>> _build() {
-    final matches = <_UuidKey, List<_BluetoothGattCharacteristic>>{};
-    for (final service in services) {
-      for (final characteristic in service.characteristicDetails) {
-        (matches[_uuidKey(characteristic.uuid)] ??= []).add(
-          _BluetoothGattCharacteristic(
-            service: service,
-            characteristic: characteristic,
-          ),
-        );
-      }
-    }
-    return matches;
-  }
-}
+int _uuidHash(String uuid) => (canonicalBluetoothUuid(uuid) ?? uuid).hashCode;

@@ -21,7 +21,7 @@
   Delegate chooser calls synchronously through the shared core facade and retain
   snapshot-bound notification submission guards on web.
 
-- Index repeated GATT characteristic lookups within each discovery snapshot.
+- Cache UUID hashes for repeated GATT lookups within each discovery snapshot.
 
 - Queue Darwin writes without response when CoreBluetooth's buffer is full.
   Resume writes from `peripheralIsReady(toSendWriteWithoutResponse:)` and reject
