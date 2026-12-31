@@ -1,7 +1,10 @@
 // Linux stub of the Flutter iOS/macOS embedder, for type-checking only.
 import Foundation
 
-public protocol FlutterBinaryMessenger: AnyObject {}
+public protocol FlutterBinaryMessenger: AnyObject {
+    func record(name: String, message: Any?)
+    func listen(name: String, handler: FlutterStreamHandler?)
+}
 
 public typealias FlutterEventSink = (Any?) -> Void
 public typealias FlutterReply = (Any?) -> Void
@@ -44,9 +47,18 @@ open class FlutterStandardMethodCodec: NSObject, FlutterMethodCodec {
 }
 
 open class FlutterBasicMessageChannel: NSObject {
-    public init(name: String, binaryMessenger: FlutterBinaryMessenger, codec: FlutterMessageCodec) { super.init() }
+    private let name: String
+    private let messenger: FlutterBinaryMessenger
+    public init(name: String, binaryMessenger: FlutterBinaryMessenger, codec: FlutterMessageCodec) {
+        self.name = name
+        self.messenger = binaryMessenger
+        super.init()
+    }
     open func setMessageHandler(_ handler: ((Any?, @escaping FlutterReply) -> Void)?) {}
-    open func sendMessage(_ message: Any?, completion: ((Any?) -> Void)? = nil) {}
+    open func sendMessage(_ message: Any?, completion: ((Any?) -> Void)? = nil) {
+        messenger.record(name: name, message: message)
+        completion?([Any]())
+    }
 }
 
 public protocol FlutterStreamHandler: AnyObject {
@@ -55,8 +67,16 @@ public protocol FlutterStreamHandler: AnyObject {
 }
 
 open class FlutterEventChannel: NSObject {
-    public init(name: String, binaryMessenger: FlutterBinaryMessenger, codec: FlutterMethodCodec) { super.init() }
-    open func setStreamHandler(_ handler: FlutterStreamHandler?) {}
+    private let name: String
+    private let messenger: FlutterBinaryMessenger
+    public init(name: String, binaryMessenger: FlutterBinaryMessenger, codec: FlutterMethodCodec) {
+        self.name = name
+        self.messenger = binaryMessenger
+        super.init()
+    }
+    open func setStreamHandler(_ handler: FlutterStreamHandler?) {
+        messenger.listen(name: name, handler: handler)
+    }
 }
 
 open class FlutterError: NSObject {

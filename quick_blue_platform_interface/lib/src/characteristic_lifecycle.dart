@@ -31,29 +31,49 @@ class CharacteristicLifecycleCoordinator {
   )
   setNotifiableWithSecurityRecovery;
 
-  final _valueController =
-      StreamController<BluetoothCharacteristicValue>.broadcast();
+  final _values = DeviceValueStream._(
+    StreamController<BluetoothCharacteristicValue>.broadcast(),
+  );
   // Retained streams can become active alongside a newer getter's controller.
   // Track each controller so neither re-listening nor cancellation evicts peers.
+  // Legacy callbacks omit the service. Group matching services in insertion
+  // order so they can be dispatched without visiting unrelated routes.
   final _valueStreams =
-      <_CharacteristicValueKey, Set<StreamController<Uint8List>>>{};
+      <(String, String), Map<String, Set<StreamController<Uint8List>>>>{};
+
+  @visibleForTesting
+  int get activeValueKeyCount => _valueStreams.values.fold<int>(
+    0,
+    (count, services) => count + services.length,
+  );
+
   final _activeNotifications = <_CharacteristicValueKey, _ActiveNotification>{};
   final _notificationLifecycles = <_CharacteristicValueKey, Future<void>>{};
 
-  Stream<BluetoothCharacteristicValue> get valueStream =>
-      _valueController.stream;
+  final _disconnectHandlers = <String, Set<Future<void> Function()>>{};
+
+  void handleDisconnected(String deviceId) {
+    // Native teardown already released these claims. Old setup and cancellation
+    // callbacks must never acquire or disable a replacement connection's claim.
+    _activeNotifications.removeWhere((key, _) => key.deviceId == deviceId);
+    _notificationLifecycles.removeWhere((key, _) => key.deviceId == deviceId);
+    final handlers = _disconnectHandlers.remove(deviceId);
+    if (handlers == null) return;
+    for (final retire in handlers) {
+      retire().catchError(Zone.current.handleUncaughtError);
+    }
+  }
+
+  Stream<BluetoothCharacteristicValue> get valueStream => _values;
 
   Stream<Uint8List> valueStreamFor(
     String deviceId,
     String service,
     String characteristic,
   ) {
-    final key = _CharacteristicValueKey.fromParts(
-      deviceId,
-      service,
-      characteristic,
-    );
-    final existing = _valueStreams[key];
+    final route = (deviceId, bluetoothUuidKey(characteristic));
+    final serviceKey = bluetoothUuidKey(service);
+    final existing = _valueStreams[route]?[serviceKey];
     if (existing != null) {
       return existing.first.stream;
     }
@@ -61,19 +81,20 @@ class CharacteristicLifecycleCoordinator {
     late StreamController<Uint8List> controller;
     controller = StreamController<Uint8List>.broadcast(
       onListen: () {
-        (_valueStreams[key] ??= {}).add(controller);
+        final services = _valueStreams[route] ??= {};
+        (services[serviceKey] ??= {}).add(controller);
       },
       onCancel: () {
-        if (!controller.hasListener) {
-          final controllers = _valueStreams[key];
-          controllers?.remove(controller);
-          if (controllers != null && controllers.isEmpty) {
-            _valueStreams.remove(key);
-          }
-        }
+        if (controller.hasListener) return;
+        final services = _valueStreams[route];
+        if (services == null) return;
+        final controllers = services[serviceKey];
+        if (controllers == null) return;
+        controllers.remove(controller);
+        if (controllers.isEmpty) services.remove(serviceKey);
+        if (services.isEmpty) _valueStreams.remove(route);
       },
     );
-    _valueStreams[key] = {controller};
     return controller.stream;
   }
 
@@ -88,6 +109,7 @@ class CharacteristicLifecycleCoordinator {
     late Future<void> setUpNotification;
     var valueSubscriptionCanceled = false;
     var acquired = false;
+    var retired = false;
     final controller = StreamController<Uint8List>();
 
     Future<void> cancelValueSubscription() async {
@@ -98,7 +120,14 @@ class CharacteristicLifecycleCoordinator {
       await valueSubscription.cancel();
     }
 
+    Future<void> retire() async {
+      retired = true;
+      await cancelValueSubscription();
+      await controller.close();
+    }
+
     controller.onListen = () async {
+      (_disconnectHandlers[deviceId] ??= {}).add(retire);
       valueSubscription = valueStreamFor(deviceId, service, characteristic)
           .listen(
             controller.add,
@@ -114,16 +143,19 @@ class CharacteristicLifecycleCoordinator {
             characteristic,
             bleInputProperty,
             beforeSubmission,
+            () => retired,
           );
+          if (retired) return;
           acquired = true;
           valueSubscription.resume();
         } catch (error, stackTrace) {
+          if (retired) return;
           controller.addError(error, stackTrace);
           await cancelValueSubscription();
         }
       }();
       await setUpNotification;
-      if (!acquired) {
+      if (!acquired && !retired) {
         // Closing invokes onCancel, which awaits setup. Close only after that
         // future settles, otherwise setup and automatic cancellation deadlock.
         await controller.close();
@@ -131,10 +163,19 @@ class CharacteristicLifecycleCoordinator {
     };
 
     controller.onCancel = () async {
-      await setUpNotification;
-      await cancelValueSubscription();
-      if (acquired) {
-        await _release(deviceId, service, characteristic);
+      if (retired) return;
+      try {
+        await setUpNotification;
+        await cancelValueSubscription();
+        if (acquired && !retired) {
+          await _release(deviceId, service, characteristic, () => retired);
+        }
+      } finally {
+        final handlers = _disconnectHandlers[deviceId];
+        handlers?.remove(retire);
+        if (handlers != null && handlers.isEmpty) {
+          _disconnectHandlers.remove(deviceId);
+        }
       }
     };
 
@@ -147,6 +188,7 @@ class CharacteristicLifecycleCoordinator {
     String characteristic,
     BleInputProperty bleInputProperty,
     void Function()? beforeSubmission,
+    bool Function() isRetired,
   ) {
     final key = _CharacteristicValueKey.fromParts(
       deviceId,
@@ -154,6 +196,7 @@ class CharacteristicLifecycleCoordinator {
       characteristic,
     );
     return _queue(key, () async {
+      if (isRetired()) return;
       final active = _activeNotifications[key];
       if (active != null) {
         beforeSubmission?.call();
@@ -178,8 +221,19 @@ class CharacteristicLifecycleCoordinator {
         service,
         characteristic,
         bleInputProperty,
-        beforeSubmission,
+        () {
+          if (isRetired()) {
+            throw QuickBlueException(
+              code: QuickBlueErrorCode.cancelled,
+              deviceId: deviceId,
+              operation: 'notifications',
+              message: 'The device disconnected during notification setup.',
+            );
+          }
+          beforeSubmission?.call();
+        },
       );
+      if (isRetired()) return;
       _activeNotifications[key] = _ActiveNotification(bleInputProperty);
     });
   }
@@ -188,6 +242,7 @@ class CharacteristicLifecycleCoordinator {
     String deviceId,
     String service,
     String characteristic,
+    bool Function() isRetired,
   ) {
     final key = _CharacteristicValueKey.fromParts(
       deviceId,
@@ -195,6 +250,7 @@ class CharacteristicLifecycleCoordinator {
       characteristic,
     );
     return _queue(key, () async {
+      if (isRetired()) return;
       final active = _activeNotifications[key];
       if (active == null) {
         return;
@@ -242,49 +298,28 @@ class CharacteristicLifecycleCoordinator {
       characteristicId: characteristicId,
       valueSize: value.length,
     );
-    final controllers =
-        _valueStreams[_CharacteristicValueKey.fromParts(
-          deviceId,
-          serviceId,
-          characteristicId,
-        )];
-    if (controllers != null) {
-      for (final controller in controllers) {
-        controller.add(value);
-      }
-    }
-    if (serviceId.isEmpty) {
-      _dispatchLegacyValue(deviceId, characteristicId, value);
-    }
-
-    if (_valueController.hasListener) {
-      _valueController.add(
-        BluetoothCharacteristicValue(
-          deviceId: deviceId,
-          serviceId: serviceId,
-          characteristicId: characteristicId,
-          value: value,
-        ),
-      );
-    }
-  }
-
-  void _dispatchLegacyValue(
-    String deviceId,
-    String characteristicId,
-    Uint8List value,
-  ) {
-    final characteristic = bluetoothUuidKey(characteristicId);
-    for (final entry in _valueStreams.entries) {
-      final key = entry.key;
-      if (key.service.isNotEmpty &&
-          key.deviceId == deviceId &&
-          key.characteristic == characteristic) {
-        for (final controller in entry.value) {
+    final services = _valueStreams.isEmpty
+        ? null
+        : _valueStreams[(deviceId, bluetoothUuidKey(characteristicId))];
+    if (services != null) {
+      final controllers = services[bluetoothUuidKey(serviceId)];
+      if (controllers != null) {
+        for (final controller in controllers) {
           controller.add(value);
         }
       }
+      if (serviceId.isEmpty) {
+        // The exact empty-service route was already notified above.
+        for (final entry in services.entries) {
+          if (entry.key.isEmpty) continue;
+          for (final controller in entry.value) {
+            controller.add(value);
+          }
+        }
+      }
     }
+
+    _values._emit(deviceId, serviceId, characteristicId, value);
   }
 }
 
@@ -329,4 +364,51 @@ class _ActiveNotification {
 
   final BleInputProperty bleInputProperty;
   var listenerCount = 1;
+}
+
+/// The default global stream can also route events by device. Custom platform
+/// streams keep their own data, error and completion semantics.
+@internal
+class DeviceValueStream extends StreamView<BluetoothCharacteristicValue> {
+  DeviceValueStream._(this._all) : super(_all.stream);
+
+  final StreamController<BluetoothCharacteristicValue> _all;
+  final _routes =
+      <String, Set<StreamController<BluetoothCharacteristicValue>>>{};
+
+  Stream<BluetoothCharacteristicValue> forDevice(String deviceId) {
+    // A retained stream may be listened to again alongside a fresh getter.
+    late final StreamController<BluetoothCharacteristicValue> controller;
+    controller = StreamController<BluetoothCharacteristicValue>.broadcast(
+      onListen: () => (_routes[deviceId] ??= {}).add(controller),
+      onCancel: () {
+        final routes = _routes[deviceId]!;
+        routes.remove(controller);
+        if (routes.isEmpty) _routes.remove(deviceId);
+      },
+    );
+    return controller.stream;
+  }
+
+  void _emit(
+    String deviceId,
+    String serviceId,
+    String characteristicId,
+    Uint8List value,
+  ) {
+    final routes = _routes[deviceId];
+    if (!_all.hasListener && routes == null) return;
+    final event = BluetoothCharacteristicValue(
+      deviceId: deviceId,
+      serviceId: serviceId,
+      characteristicId: characteristicId,
+      value: value,
+    );
+    if (_all.hasListener) _all.add(event);
+    if (routes != null) {
+      for (final route in routes) {
+        route.add(event);
+      }
+    }
+  }
 }

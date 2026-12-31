@@ -54,10 +54,7 @@ void main() {
   // Regressions for the discovery and late-setup gaps characterized on master.
   test('cleared discovery cannot complete in a replacement lifetime', () async {
     f.device.servicesResolved = false;
-    var oldCompleted = false;
-    final old = f.session.discoverServices(f.device).then((_) {
-      oldCompleted = true;
-    });
+    final old = f.session.discoverServices(f.device);
     final cancelled = expectLater(
       old,
       throwsA(
@@ -71,7 +68,6 @@ void main() {
     expect(f.device.properties.hasListener, isTrue);
     await f.session.clearDevice(f.device.address);
     await cancelled;
-    expect(oldCompleted, isFalse);
     expect(f.device.properties.hasListener, isFalse);
 
     // A replacement BlueZ object at the same address represents reconnect.
@@ -79,7 +75,6 @@ void main() {
     addTearDown(replacement.properties.close);
     await f.session.discoverServices(replacement);
     expect(f.completions, [f.device.address]);
-    expect(oldCompleted, isFalse);
     f.device.servicesResolved = true;
     f.device.properties.add(['ServicesResolved']);
     await pumpEventQueue();
@@ -302,7 +297,7 @@ void main() {
   test('Linux invalidation rejects bound handles before native IO', () async {
     final platform = QuickBlueLinux.withClient(
       _Client(f.device),
-      connectionLease: _Lease(),
+      connectionLease: adapter_fake.Lease(),
     );
     await platform.connect(f.device.address);
     final snapshot = await platform.device(f.device.address).discoverGatt();
@@ -346,7 +341,7 @@ void main() {
     () async {
       final platform = QuickBlueLinux.withClient(
         _Client(f.device),
-        connectionLease: _Lease(),
+        connectionLease: adapter_fake.Lease(),
       );
       await platform.connect(f.device.address);
       final snapshot = await platform.device(f.device.address).discoverGatt();
@@ -529,6 +524,83 @@ void main() {
     },
   );
 
+  test('clearing a device only evicts its own resolved targets', () async {
+    // Device IDs are opaque cache keys, including separator-like characters.
+    final peer = _Device('${f.device.address}|peer');
+    final other = _Characteristic()..readData = [2];
+    final replacement = _Characteristic()..readData = [3];
+    addTearDown(peer.properties.close);
+    addTearDown(other.properties.close);
+    addTearDown(replacement.properties.close);
+    peer.gattServices = [
+      _Service([other]),
+    ];
+    final devices = {f.device.address: f.device, peer.address: peer};
+    final session = LinuxGattSession(
+      getDevice: (id) => devices[id]!,
+      ensureConnected: (_) async {},
+      handleServiceDiscovered: (_, _, _) {},
+      onServiceDiscoveryComplete: (_) {},
+      handleCharacteristicValueChanged: (_, _, _, _) {},
+      handleGattServicesChanged: (_) {},
+      logger: Logger('CacheTest'),
+    );
+    addTearDown(() => session.clearDevice(peer.address));
+    addTearDown(() => session.clearDevice(f.device.address));
+    Future<Uint8List> read(_Device device) =>
+        session.readCharacteristicValue(device.address, '180f', '2a19');
+
+    expect(await read(f.device), [1, 2]);
+    expect(await read(peer), [2]);
+    f.device.gattServices = [
+      _Service([replacement]),
+    ];
+    peer.gattServices = [];
+    await session.clearDevice(f.device.address);
+    expect(await read(f.device), [3]);
+    expect(
+      await session.readCharacteristicValue(
+        peer.address,
+        '0000180F-0000-1000-8000-00805F9B34FB',
+        '2A19',
+      ),
+      [2],
+    );
+    expect(other.reads, 2);
+
+    session.clearResolvedCharacteristics(peer.address);
+    await expectLater(
+      read(peer),
+      throwsA(
+        isA<QuickBlueException>().having(
+          (error) => error.code,
+          'code',
+          QuickBlueErrorCode.notFound,
+        ),
+      ),
+    );
+  });
+
+  test('malformed UUIDs cannot reuse or replace a cached target', () async {
+    await f.read();
+    f.device.gattServices = [];
+    for (final (service, characteristic) in [
+      ('bad', '2a19'),
+      ('180f', 'bad'),
+    ]) {
+      await expectLater(
+        f.session.readCharacteristicValue(
+          f.device.address,
+          service,
+          characteristic,
+        ),
+        throwsArgumentError,
+      );
+    }
+    expect(await f.read(), [1, 2]);
+    expect(f.characteristic.reads, 2);
+  });
+
   test('ServicesResolved=false invalidates characteristic cache', () async {
     f.session.watchDevice(f.device);
     await f.read();
@@ -624,7 +696,7 @@ void main() {
       final client = _Client(f.device);
       final platform = QuickBlueLinux.withClient(
         client,
-        connectionLease: _Lease(),
+        connectionLease: adapter_fake.Lease(),
       );
       final services = <String>[];
       platform.onServiceDiscovered = (_, service, _) => services.add(service);
@@ -700,10 +772,12 @@ class _Fixture {
 }
 
 class _Device implements BlueZDevice {
+  _Device([this.address = 'AA:BB:CC:DD:EE:FF']);
+
   @override
   BlueZAdapter get adapter => adapter_fake.Adapter('02:00:00:00:00:00');
   @override
-  final address = 'AA:BB:CC:DD:EE:FF';
+  final String address;
   @override
   bool connected = true;
   @override
@@ -827,12 +901,4 @@ class _Client implements BlueZClient {
   Stream<BlueZDevice> get deviceRemoved => const Stream.empty();
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Lease implements QuickBlueLinuxConnectionLease {
-  @override
-  Future<void> attach(String deviceId) async {}
-  @override
-  Future<void> detach(String deviceId, Future<void> Function() onLastClient) =>
-      onLastClient();
 }

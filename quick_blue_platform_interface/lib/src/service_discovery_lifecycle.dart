@@ -16,8 +16,11 @@ class ServiceDiscoveryLifecycleCoordinator {
 
   final _serviceController = StreamController<BluetoothService>.broadcast();
   final _completeController = StreamController<String>.broadcast();
-  final _eventController = StreamController<ServiceDiscoveryEvent>.broadcast();
   final _pendingDiscoveries = <String, _ServiceDiscoveryOperation>{};
+
+  // A cancelled caller can finish before its host method returns. Its untagged
+  // events must not enter the next discovery queue on this connection.
+  final _starting = <String, Completer<void>>{};
 
   Stream<BluetoothService> get serviceStream => _serviceController.stream;
 
@@ -29,28 +32,28 @@ class ServiceDiscoveryLifecycleCoordinator {
     List<String> characteristicIds,
     List<BluetoothCharacteristicInfo>? characteristicDetails,
   ) {
-    final details =
-        characteristicDetails ??
-        characteristicIds
-            .map((uuid) => BluetoothCharacteristicInfo(uuid: uuid))
-            .toList(growable: false);
     final service = BluetoothService(
       deviceId: deviceId,
       uuid: serviceId,
       characteristics: characteristicIds,
-      characteristicDetails: details,
+      characteristicDetails: characteristicDetails,
     );
 
-    _eventController.add(ServiceDiscoveredEvent(deviceId, service));
+    _pendingDiscoveries[deviceId]?.events.add(
+      ServiceDiscoveredEvent(deviceId, service),
+    );
     _serviceController.add(service);
   }
 
   void handleComplete(String deviceId) {
-    _eventController.add(ServiceDiscoveryCompleteEvent(deviceId));
+    _pendingDiscoveries[deviceId]?.events.add(
+      ServiceDiscoveryCompleteEvent(deviceId),
+    );
     _completeController.add(deviceId);
   }
 
   void handleDisconnected(String deviceId, {QuickBlueException? error}) {
+    _starting.remove(deviceId);
     _cancelPending(
       deviceId,
       cause: error,
@@ -74,10 +77,6 @@ class ServiceDiscoveryLifecycleCoordinator {
     required String message,
     QuickBlueException? cause,
   }) {
-    final operation = _pendingDiscoveries.remove(deviceId);
-    if (operation == null) {
-      return;
-    }
     final error = QuickBlueException(
       code: QuickBlueErrorCode.cancelled,
       failureReason: cause?.failureReason,
@@ -86,10 +85,14 @@ class ServiceDiscoveryLifecycleCoordinator {
       deviceId: deviceId,
       message: message,
     );
+    handleFailure(deviceId, error);
+  }
+
+  void handleFailure(String deviceId, QuickBlueException error) {
+    final operation = _pendingDiscoveries.remove(deviceId);
+    if (operation == null) return;
     operation.cancel(error);
-    _eventController.add(
-      _ServiceDiscoveryCancelledEvent(deviceId, operation, error),
-    );
+    operation.events.add(_ServiceDiscoveryCancelledEvent(deviceId, error));
   }
 
   Future<List<BluetoothService>> discover(String deviceId) {
@@ -98,7 +101,7 @@ class ServiceDiscoveryLifecycleCoordinator {
       return pending.completed;
     }
 
-    final operation = _ServiceDiscoveryOperation(deviceId);
+    final operation = _ServiceDiscoveryOperation();
     _pendingDiscoveries[deviceId] = operation;
     operation.completed = () async {
       try {
@@ -107,6 +110,7 @@ class ServiceDiscoveryLifecycleCoordinator {
         if (identical(_pendingDiscoveries[deviceId], operation)) {
           _pendingDiscoveries.remove(deviceId);
         }
+        await operation.events.close();
       }
     }();
     return operation.completed;
@@ -116,55 +120,50 @@ class ServiceDiscoveryLifecycleCoordinator {
     String deviceId,
     _ServiceDiscoveryOperation operation,
   ) async {
+    final previous = _starting[deviceId];
+    if (previous != null) {
+      await operation.untilCancelled(previous.future);
+      if (!identical(_pendingDiscoveries[deviceId], operation)) {
+        throw operation._cancellationError;
+      }
+    }
     final services = <BluetoothService>[];
-    final events = StreamQueue(_events(deviceId));
+    final events = StreamQueue(operation.events.stream);
 
     try {
-      await operation.untilCancelled(startDiscovery(deviceId));
+      final started = _starting[deviceId] = Completer<void>();
+      await operation.untilCancelled(
+        Future<void>.sync(() => startDiscovery(deviceId)).whenComplete(() {
+          if (identical(_starting[deviceId], started)) {
+            _starting.remove(deviceId);
+          }
+          started.complete();
+        }),
+      );
 
-      while (await events.hasNext) {
+      while (true) {
         switch (await events.next) {
           case ServiceDiscoveredEvent(:final service):
             services.add(service);
           case ServiceDiscoveryCompleteEvent():
             return List<BluetoothService>.unmodifiable(services);
-          case _ServiceDiscoveryCancelledEvent(
-            :final cancelledOperation,
-            :final error,
-          ):
-            if (identical(cancelledOperation, operation)) {
-              throw error;
-            }
+          case _ServiceDiscoveryCancelledEvent(:final error):
+            throw error;
         }
       }
-
-      throw QuickBlueException(
-        code: QuickBlueErrorCode.operationFailed,
-        operation: 'discoverServices',
-        deviceId: deviceId,
-        message:
-            'Service discovery ended before completion for Bluetooth device '
-            '$deviceId.',
-      );
     } finally {
       await events.cancel();
     }
   }
-
-  Stream<ServiceDiscoveryEvent> _events(String deviceId) {
-    return _eventController.stream.where((event) => event.deviceId == deviceId);
-  }
 }
 
 class _ServiceDiscoveryOperation {
-  _ServiceDiscoveryOperation(this.deviceId);
-
-  final String deviceId;
+  // The queue listens before starting native work, including synchronous
+  // callbacks. A broadcast controller drops events outside its subscription.
+  final events = StreamController<ServiceDiscoveryEvent>.broadcast();
   final CancellationSignal _signal = CancellationSignal();
-  QuickBlueException? _cancellationError;
+  late final QuickBlueException _cancellationError;
   late final Future<List<BluetoothService>> completed;
-
-  bool get isCancelled => _signal.isCancelled;
 
   void cancel(QuickBlueException error) {
     // Keep the first reason: the race resolves the error only once the signal
@@ -179,25 +178,13 @@ class _ServiceDiscoveryOperation {
   Future<T> untilCancelled<T>(Future<T> operation) {
     return _signal.race<T>(
       operation,
-      cancellationError: () =>
-          _cancellationError ??
-          QuickBlueException(
-            code: QuickBlueErrorCode.cancelled,
-            operation: 'discoverServices',
-            deviceId: deviceId,
-            message: 'Service discovery was cancelled for $deviceId.',
-          ),
+      cancellationError: () => _cancellationError,
     );
   }
 }
 
 class _ServiceDiscoveryCancelledEvent extends ServiceDiscoveryEvent {
-  const _ServiceDiscoveryCancelledEvent(
-    super.deviceId,
-    this.cancelledOperation,
-    this.error,
-  );
+  const _ServiceDiscoveryCancelledEvent(super.deviceId, this.error);
 
-  final _ServiceDiscoveryOperation cancelledOperation;
   final QuickBlueException error;
 }

@@ -72,24 +72,18 @@ extension CBPeripheral {
         return c
     }
 
-    /// - Returns: `false` when the characteristic can no longer be resolved, rather
-    ///   than trapping on a stale characteristic.
-    @discardableResult
-    func setNotifiable(
-        _ bleInputProperty: PlatformBleInputProperty,
-        for characteristic: String,
+    fileprivate func requireCharacteristic(
+        _ characteristic: String,
         of service: String
-    ) -> Bool {
-        guard
-            let resolved = getCharacteristic(characteristic, of: service)
-        else {
-            return false
+    ) throws -> CBCharacteristic {
+        guard let resolved = getCharacteristic(characteristic, of: service) else {
+            throw PigeonError(
+                code: "IllegalArgument",
+                message: "Unknown characteristic:\(characteristic)",
+                details: nil
+            )
         }
-        setNotifyValue(
-            bleInputProperty != PlatformBleInputProperty.disabled,
-            for: resolved
-        )
-        return true
+        return resolved
     }
 }
 
@@ -136,6 +130,7 @@ extension CBManagerState {
 
         private let session = ASAccessorySession()
         private var activated = false
+        private(set) var invalidationError: Error?
         private var activationCompletions: [VoidCompletion] = []
         private var pickerCompletion:
             ((Result<PlatformAppleAccessory?, Error>) -> Void)?
@@ -251,7 +246,9 @@ extension CBManagerState {
         }
 
         private func whenActivated(_ completion: @escaping VoidCompletion) {
-            if activated {
+            if let invalidationError {
+                completion(.failure(invalidationError))
+            } else if activated {
                 completion(.success(()))
             } else {
                 activationCompletions.append(completion)
@@ -275,6 +272,7 @@ extension CBManagerState {
                     )
                 let completions = activationCompletions
                 activationCompletions.removeAll()
+                invalidationError = error
                 completions.forEach { $0(.failure(error)) }
                 finishPicker(.failure(error))
             case .accessoryAdded:
@@ -441,19 +439,20 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
             advertisementData: [String: Any],
             rssi RSSI: NSNumber
         ) {
-            managerRegistry.firstRegisteredClient?.centralManager(
-                central,
-                didDiscover: peripheral,
-                advertisementData: advertisementData,
-                rssi: RSSI
-            )
+            managerRegistry.forEachActiveClient { client in
+                client.handleDiscoveredPeripheral(
+                    peripheral,
+                    advertisementData: advertisementData,
+                    rssi: RSSI
+                )
+            }
         }
 
         func centralManager(
             _ central: CBCentralManager,
             didConnect peripheral: CBPeripheral
         ) {
-            host(for: peripheral.identifier.uuidString)?.centralManager(
+            connectionOwnership.host(for: peripheral.identifier.uuidString)?.centralManager(
                 central,
                 didConnect: peripheral
             )
@@ -464,7 +463,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
             didFailToConnect peripheral: CBPeripheral,
             error: Error?
         ) {
-            host(for: peripheral.identifier.uuidString)?.centralManager(
+            connectionOwnership.host(for: peripheral.identifier.uuidString)?.centralManager(
                 central,
                 didFailToConnect: peripheral,
                 error: error
@@ -476,7 +475,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
             didDisconnectPeripheral peripheral: CBPeripheral,
             error: Error?
         ) {
-            host(for: peripheral.identifier.uuidString)?.centralManager(
+            connectionOwnership.host(for: peripheral.identifier.uuidString)?.centralManager(
                 central,
                 didDisconnectPeripheral: peripheral,
                 error: error
@@ -526,61 +525,6 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         PlatformDarwinRestorationEvent
     >()
 
-    /// Attaches an engine and returns the process-wide CoreBluetooth host.
-    private static func attachConnection(
-        _ deviceId: String,
-        client: QuickBlueDarwinPlugin
-    ) -> (host: QuickBlueDarwinPlugin, isNew: Bool) {
-        let attachment = connectionOwnership.attach(deviceId, client: client)
-        return (attachment.host, attachment.isNew)
-    }
-
-    private static func host(
-        for deviceId: String,
-        client: QuickBlueDarwinPlugin
-    ) -> QuickBlueDarwinPlugin? {
-        connectionOwnership.host(for: deviceId, client: client)
-    }
-
-    private static func host(for deviceId: String) -> QuickBlueDarwinPlugin? {
-        connectionOwnership.host(for: deviceId)
-    }
-
-    private static func clients(for deviceId: String)
-        -> [QuickBlueDarwinPlugin]
-    {
-        connectionOwnership.clients(for: deviceId)
-    }
-
-    private static func removeConnection(_ deviceId: String)
-        -> [QuickBlueDarwinPlugin]
-    {
-        connectionOwnership.removeConnection(deviceId)
-    }
-
-    private static func detachConnection(
-        _ deviceId: String,
-        client: QuickBlueDarwinPlugin,
-        preserveFinalClient: Bool,
-        preserveEmptyConnection: Bool = false
-    ) -> ConnectionOwnership.DetachPlan? {
-        connectionOwnership.detach(
-            deviceId,
-            client: client,
-            preserveFinalClient: preserveFinalClient,
-            preserveEmptyConnection: preserveEmptyConnection
-        )
-    }
-
-    /// Removes an engine-detach grace entry if no new engine attached before
-    /// deferred physical cleanup runs.
-    private static func takeUnclaimedConnection(
-        _ deviceId: String,
-        host: QuickBlueDarwinPlugin
-    ) -> Bool {
-        connectionOwnership.takeUnclaimedConnection(deviceId, host: host)
-    }
-
     private static func updateNotificationClaim(
         key: NotificationKey,
         client: QuickBlueDarwinPlugin,
@@ -611,25 +555,6 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         case .accepted(let needsNativeWrite, let previousProperty):
             return (needsNativeWrite, previousProperty)
         }
-    }
-
-    private static func restoreNotificationClaim(
-        key: NotificationKey,
-        client: QuickBlueDarwinPlugin,
-        property: PlatformBleInputProperty?
-    ) {
-        connectionOwnership.restoreNotificationClaim(
-            deviceId: key.deviceId,
-            key: key,
-            client: client,
-            property: property
-        )
-    }
-
-    private static func isHostingConnections(_ client: QuickBlueDarwinPlugin)
-        -> Bool
-    {
-        connectionOwnership.isHostingConnections(client)
     }
 
     private static func resetNonRestoringManagerIfUnused() {
@@ -715,15 +640,24 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         "\(Bundle.main.bundleIdentifier ?? "quick_blue").quick_blue.central"
     private var discoveredPeripherals: [String: CBPeripheral]!
     private var streamDelegates: [String: L2CapStreamDelegate]!
-    private var pendingServiceDiscovery: [String: Set<String>]!
+    private var pendingServiceDiscovery: [String: Set<ObjectIdentifier>]!
 
-    // Completions awaiting CoreBluetooth characteristic callbacks, keyed by
-    // "deviceId/characteristicId". CoreBluetooth serializes operations and
-    // delivers callbacks in order, so each key holds a FIFO queue. Guarded by
-    // `stateQueue`.
+    // UUIDs can recur across services. Match callbacks to the exact native
+    // characteristic and retain the device ID for disconnect cleanup.
+    private struct CharacteristicKey: Hashable {
+        let deviceId: String
+        let characteristic: ObjectIdentifier
+
+        init(_ deviceId: String, _ characteristic: CBCharacteristic) {
+            self.deviceId = deviceId
+            self.characteristic = ObjectIdentifier(characteristic)
+        }
+    }
+
+    // CoreBluetooth serializes operations per characteristic. Guarded by stateQueue.
     private var pendingReads:
-        [String: [(Result<FlutterStandardTypedData, Error>) -> Void]] = [:]
-    private var pendingWrites: [String: [(Result<Void, Error>) -> Void]] = [:]
+        [CharacteristicKey: [(Result<FlutterStandardTypedData, Error>) -> Void]] = [:]
+    private var pendingWrites: [CharacteristicKey: [(Result<Void, Error>) -> Void]] = [:]
     // The host shares one FIFO per peripheral across engines and characteristics.
     // stateQueue protects the queue and each native readiness check.
     private var pendingWritesWithoutResponse:
@@ -735,12 +669,6 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
 
     private var targetManufacturerData: Data?
     private var targetRssi: Int64?
-
-    private func writeKey(_ deviceId: String, _ characteristicId: String)
-        -> String
-    {
-        "\(deviceId)/\(characteristicId)"
-    }
 
     /// Removes and returns the first queued element for [key], dropping the key
     /// once its queue empties.
@@ -781,7 +709,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         _ deviceId: String,
         _ operation: (QuickBlueDarwinPlugin, CBPeripheral) throws -> T
     ) throws -> T {
-        guard let host = Self.host(for: deviceId, client: self) else {
+        guard let host = Self.connectionOwnership.host(for: deviceId, client: self) else {
             throw PigeonError(
                 code: "IllegalArgument",
                 message: "This Flutter engine is not connected to \(deviceId)",
@@ -804,7 +732,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
     /// FlutterApi methods are @MainActor async throws and await the Dart-side
     /// reply, so they cannot be called synchronously; replies are best-effort.
     private func sendToFlutter(
-        _ send: @escaping (QuickBlueFlutterApi) async -> Void
+        _ send: @escaping @MainActor (QuickBlueFlutterApi) async -> Void
     ) {
         let api = flutterApi
         Task { @MainActor in
@@ -840,7 +768,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         status: PlatformGattStatus,
         error: Error? = nil
     ) {
-        for client in clients(for: deviceId) {
+        for client in connectionOwnership.clients(for: deviceId) {
             client.emitConnectionState(
                 deviceId: deviceId,
                 state: state,
@@ -861,21 +789,22 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         deviceId: String,
         service: PlatformServiceDiscovered
     ) {
-        for client in clients(for: deviceId) {
+        for client in connectionOwnership.clients(for: deviceId) {
             client.emitServiceDiscovered(service)
         }
     }
 
-    private func emitServiceDiscoveryComplete(deviceId: String) {
-        guard attachedToEngine else { return }
-        sendToFlutter { api in
-            try? await api.onServiceDiscoveryComplete(deviceId: deviceId)
-        }
-    }
-
-    private static func emitServiceDiscoveryComplete(deviceId: String) {
-        for client in clients(for: deviceId) {
-            client.emitServiceDiscoveryComplete(deviceId: deviceId)
+    private static func finishServiceDiscovery(deviceId: String, error: Error?) {
+        for client in connectionOwnership.clients(for: deviceId) where client.attachedToEngine {
+            client.sendToFlutter { api in
+                if let error = error {
+                    try? await api.onServiceDiscoveryFailed(
+                        deviceId: deviceId, message: error.localizedDescription
+                    )
+                } else {
+                    try? await api.onServiceDiscoveryComplete(deviceId: deviceId)
+                }
+            }
         }
     }
 
@@ -898,7 +827,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         deviceId: String,
         invalidatedServiceUuids: [String]
     ) {
-        for client in clients(for: deviceId) {
+        for client in connectionOwnership.clients(for: deviceId) {
             client.emitGattServicesChanged(
                 deviceId: deviceId,
                 invalidatedServiceUuids: invalidatedServiceUuids
@@ -1008,45 +937,10 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         let desiredConfiguration = centralManagerConfiguration(
             maintainState: effectiveMaintainState
         )
-        if let existingConfiguration =
-            Self.managerRegistry.configurationIfCreated,
-            !canUseExistingConfiguration(
-                existingConfiguration,
-                for: desiredConfiguration
-            )
-        {
-            throw PigeonError(
-                code: "InvalidState",
-                message:
-                    "QuickBlue.configure(maintainState:) must be called before other Bluetooth APIs.",
-                details: nil
-            )
-        }
-        configurationLock.lock()
-        maintainState = effectiveMaintainState
-        configurationLock.unlock()
-
-        if let existingConfiguration =
-            Self.managerRegistry.configurationIfCreated,
-            !canUseExistingConfiguration(
-                existingConfiguration,
-                for: desiredConfiguration
-            )
-        {
-            throw PigeonError(
-                code: "InvalidState",
-                message:
-                    "QuickBlue.configure(maintainState:) must be called before other Bluetooth APIs.",
-                details: nil
-            )
-        }
-
-        if effectiveMaintainState {
-            let access = getManagerAccess()
-            if !canUseExistingConfiguration(
-                access.configuration,
-                for: desiredConfiguration
-            ) {
+        func validate(_ existing: CentralManagerConfiguration?) throws {
+            if let existing, desiredConfiguration.restorationIdentifier != nil,
+                existing != desiredConfiguration
+            {
                 throw PigeonError(
                     code: "InvalidState",
                     message:
@@ -1054,6 +948,17 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
                     details: nil
                 )
             }
+        }
+
+        // Another engine can create the manager while we update our preference.
+        try validate(Self.managerRegistry.configurationIfCreated)
+        configurationLock.lock()
+        maintainState = effectiveMaintainState
+        configurationLock.unlock()
+        try validate(Self.managerRegistry.configurationIfCreated)
+
+        if effectiveMaintainState {
+            try validate(getManagerAccess().configuration)
         }
     }
 
@@ -1066,6 +971,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         return false
     }
 
+    @MainActor
     func showAppleAccessoryPicker(
         items: [PlatformAppleAccessoryPickerItem]
     ) async throws -> PlatformAppleAccessory? {
@@ -1105,6 +1011,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         completion(.failure(appleAccessorySetupUnsupportedError()))
     }
 
+    @MainActor
     func getAppleAccessories() async throws -> [PlatformAppleAccessory] {
         try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<[PlatformAppleAccessory], Error>) in
@@ -1128,6 +1035,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         completion(.failure(appleAccessorySetupUnsupportedError()))
     }
 
+    @MainActor
     func removeAppleAccessory(deviceId: String) async throws {
         try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<Void, Error>) in
@@ -1178,7 +1086,8 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         {
             if let coordinator =
                 appleAccessorySetupCoordinator
-                as? AppleAccessorySetupCoordinator
+                as? AppleAccessorySetupCoordinator,
+                coordinator.invalidationError == nil
             {
                 return coordinator
             }
@@ -1194,13 +1103,6 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         CentralManagerConfiguration(
             restorationIdentifier: maintainState ? restorationIdentifier : nil
         )
-    }
-
-    private func canUseExistingConfiguration(
-        _ existing: CentralManagerConfiguration,
-        for desired: CentralManagerConfiguration
-    ) -> Bool {
-        desired.restorationIdentifier == nil || existing == desired
     }
 
     private func getManagerAccess() -> ProcessWideManagerRegistry<
@@ -1238,14 +1140,13 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
 
     /// Resolves a stable CoreBluetooth identifier without requiring this
     /// engine to scan or call getConnectedPeripherals first.
-    private func retrieveKnownPeripheral(_ deviceId: String) -> CBPeripheral? {
-        guard let identifier = UUID(uuidString: deviceId) else { return nil }
+    private func retrieveKnownPeripheral(_ identifier: UUID) -> CBPeripheral? {
         guard
             let peripheral = getManager().retrievePeripherals(
                 withIdentifiers: [identifier]
             ).first
         else { return nil }
-        discoveredPeripherals[deviceId] = peripheral
+        discoveredPeripherals[identifier.uuidString] = peripheral
         return peripheral
     }
 
@@ -1267,18 +1168,17 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         }
         var targetManufacturerData: Data?
 
-        // Handle manufacturer data if provided
-        if let manufacturerData = manufacturerData,
-            !manufacturerData.isEmpty,
-            let manufacturerId = manufacturerData.keys.first,
-            let data = manufacturerData[manufacturerId]
-        {
-            var mByteArray = withUnsafeBytes(
-                of: UInt16(manufacturerId).littleEndian
-            ) { Array($0) }
-            mByteArray.append(contentsOf: data.data)
-
-            targetManufacturerData = Data(_: mByteArray)
+        if let filters = manufacturerData, let (id, payload) = filters.first {
+            guard filters.count == 1, let manufacturer = UInt16(exactly: id) else {
+                throw PigeonError(
+                    code: "IllegalArgument",
+                    message: "Darwin supports one manufacturer filter with an ID from 0 to 65535.",
+                    details: nil
+                )
+            }
+            var target = withUnsafeBytes(of: manufacturer.littleEndian) { Data($0) }
+            target.append(payload.data)
+            targetManufacturerData = target
         }
         stateQueue.sync {
             self.targetManufacturerData = targetManufacturerData
@@ -1321,8 +1221,16 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
     }
 
     func connect(deviceId: String) throws {
+        // Connection callbacks use UUID.uuidString as the registry key.
+        guard let identifier = UUID(uuidString: deviceId), identifier.uuidString == deviceId else {
+            throw PigeonError(
+                code: "IllegalArgument",
+                message: "Use the canonical uppercase CoreBluetooth UUID as deviceId.",
+                details: nil
+            )
+        }
         try stateQueue.sync {
-            let attachment = Self.attachConnection(deviceId, client: self)
+            let attachment = Self.connectionOwnership.attach(deviceId, client: self)
             let host = attachment.host
             // Existing shared connections always resolve through their host.
             // A new host may recover a stable CoreBluetooth UUID directly so
@@ -1330,9 +1238,9 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
             let sharedPeripheral =
                 host.discoveredPeripherals[deviceId]
                 ?? (attachment.isNew
-                    ? host.retrieveKnownPeripheral(deviceId) : nil)
+                    ? host.retrieveKnownPeripheral(identifier) : nil)
             guard let sharedPeripheral = sharedPeripheral else {
-                _ = Self.detachConnection(
+                _ = Self.connectionOwnership.detach(
                     deviceId,
                     client: self,
                     preserveFinalClient: false
@@ -1374,7 +1282,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
                         let self,
                         let host,
                         let sharedPeripheral,
-                        Self.host(for: deviceId, client: self) === host
+                        Self.connectionOwnership.host(for: deviceId, client: self) === host
                     else { return }
                     host.stateQueue.sync {
                         guard
@@ -1394,7 +1302,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
 
     func disconnect(deviceId: String) throws {
         guard
-            let plan = Self.detachConnection(
+            let plan = Self.connectionOwnership.detach(
                 deviceId,
                 client: self,
                 preserveFinalClient: true
@@ -1417,7 +1325,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
                 )
             )
         }
-        try plan.host.disableNotifications(plan.notificationsToDisable)
+        plan.host.disableNotifications(plan.notificationsToDisable)
         if plan.shouldDisconnect {
             try plan.host.stateQueue.sync {
                 guard let peripheral = plan.host.discoveredPeripherals[deviceId]
@@ -1474,18 +1382,9 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         var completesImmediately = false
         do {
             try withHostPeripheral(deviceId) { host, peripheral in
-                guard
-                    let cbCharacteristic = peripheral.getCharacteristic(
-                        characteristic,
-                        of: service
-                    )
-                else {
-                    throw PigeonError(
-                        code: "IllegalArgument",
-                        message: "Unknown characteristic:\(characteristic)",
-                        details: nil
-                    )
-                }
+                let cbCharacteristic = try peripheral.requireCharacteristic(
+                    characteristic, of: service
+                )
                 let key = NotificationKey(
                     deviceId: deviceId,
                     service: cbCharacteristic.service?.uuid.uuidStr
@@ -1555,20 +1454,11 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
     ) {
         do {
             try withHostPeripheral(deviceId) { host, peripheral in
-                guard
-                    let cbCharacteristic = peripheral.getCharacteristic(
-                        characteristic,
-                        of: service
-                    )
-                else {
-                    throw PigeonError(
-                        code: "IllegalArgument",
-                        message: "Unknown characteristic:\(characteristic)",
-                        details: nil
-                    )
-                }
+                let cbCharacteristic = try peripheral.requireCharacteristic(
+                    characteristic, of: service
+                )
                 host.pendingReads[
-                    host.writeKey(deviceId, cbCharacteristic.uuid.uuidStr),
+                    CharacteristicKey(deviceId, cbCharacteristic),
                     default: []
                 ].append(completion)
                 peripheral.readValue(for: cbCharacteristic)
@@ -1611,18 +1501,9 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
             bleOutputProperty != PlatformBleOutputProperty.withoutResponse
         do {
             let (host, peripheral) = try withHostPeripheral(deviceId) { host, peripheral in
-                guard
-                    let cbCharacteristic = peripheral.getCharacteristic(
-                        characteristic,
-                        of: service
-                    )
-                else {
-                    throw PigeonError(
-                        code: "IllegalArgument",
-                        message: "Unknown characteristic:\(characteristic)",
-                        details: nil
-                    )
-                }
+                let cbCharacteristic = try peripheral.requireCharacteristic(
+                    characteristic, of: service
+                )
                 let requiredProperty: CBCharacteristicProperties =
                     isWithResponse ? .write : .writeWithoutResponse
                 guard cbCharacteristic.properties.contains(requiredProperty)
@@ -1649,7 +1530,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
                 if isWithResponse {
                     // Resolved when didWriteValueFor fires for this write.
                     host.pendingWrites[
-                        host.writeKey(deviceId, cbCharacteristic.uuid.uuidStr),
+                        CharacteristicKey(deviceId, cbCharacteristic),
                         default: []
                     ].append(completion)
                     peripheral.writeValue(
@@ -1701,7 +1582,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
                 if peripheral.state != .connected
                     || pendingDisconnects.contains(deviceId)
                     || !write.client.attachedToEngine
-                    || Self.host(for: deviceId, client: write.client) !== self
+                    || Self.connectionOwnership.host(for: deviceId, client: write.client) !== self
                 {
                     error = PigeonError(
                         code: "Disconnected",
@@ -1799,20 +1680,22 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         deviceId: String,
         psm: Int64
     ) throws {
+        guard let nativePSM = CBL2CAPPSM(exactly: psm) else {
+            throw PigeonError(
+                code: "IllegalArgument",
+                message: "L2CAP PSM must be between 0 and 65535.",
+                details: nil
+            )
+        }
         try withHostPeripheral(deviceId) { _, peripheral in
-            peripheral.openL2CAPChannel(CBL2CAPPSM(psm))
+            peripheral.openL2CAPChannel(nativePSM)
         }
     }
 
     func closeL2cap(deviceId: String) throws {
         try withHostPeripheral(deviceId) { host, _ in
-            guard let streamDelegate = host.streamDelegates[deviceId] else {
-                throw PigeonError(
-                    code: "IllegalArgument",
-                    message: "No stream delegate for deviceId:\(deviceId)",
-                    details: nil
-                )
-            }
+            // Failed opens also trigger cleanup, before any delegate exists.
+            guard let streamDelegate = host.streamDelegates[deviceId] else { return }
             streamDelegate.close()
             host.streamDelegates.removeValue(forKey: deviceId)
         }
@@ -1839,10 +1722,10 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         }
         bluetoothStateListener.onEventsDone()
 
-        let deviceIds = Self.connectionDeviceIds(for: self)
+        let deviceIds = Self.connectionOwnership.deviceIds(for: self)
         for deviceId in deviceIds {
             guard
-                let plan = Self.detachConnection(
+                let plan = Self.connectionOwnership.detach(
                     deviceId,
                     client: self,
                     preserveFinalClient: false,
@@ -1858,21 +1741,15 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
                     details: nil
                 )
             )
-            do {
-                try plan.host.disableNotifications(plan.notificationsToDisable)
-            } catch {
-                NSLog(
-                    "[quick_blue] failed to disable notifications after engine detach: \(error.localizedDescription)"
-                )
-            }
+            plan.host.disableNotifications(plan.notificationsToDisable)
             if plan.shouldDisconnect {
                 // Give a concurrently-starting foreground engine one main-loop
                 // turn to attach to the existing CoreBluetooth host. If it
-                // does, attachConnection adds the new client and this cleanup
+                // does, the registry adds the new client and this cleanup
                 // becomes a no-op.
                 DispatchQueue.main.async {
                     guard
-                        Self.takeUnclaimedConnection(
+                        Self.connectionOwnership.takeUnclaimedConnection(
                             deviceId,
                             host: plan.host
                         )
@@ -1889,27 +1766,17 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         Self.resetNonRestoringManagerIfUnused()
     }
 
-    private static func connectionDeviceIds(
-        for client: QuickBlueDarwinPlugin
-    ) -> [String] {
-        connectionOwnership.deviceIds(for: client)
-    }
-
-    private func disableNotifications(_ keys: [NotificationKey]) throws {
+    private func disableNotifications(_ keys: [NotificationKey]) {
         for key in keys {
-            try stateQueue.sync {
+            stateQueue.sync {
                 guard
                     let peripheral = discoveredPeripherals[key.deviceId],
-                    peripheral.getCharacteristic(
+                    let resolved = peripheral.getCharacteristic(
                         key.characteristic,
                         of: key.service
-                    ) != nil
+                    )
                 else { return }
-                peripheral.setNotifiable(
-                    .disabled,
-                    for: key.characteristic,
-                    of: key.service
-                )
+                peripheral.setNotifyValue(false, for: resolved)
             }
         }
     }
@@ -1946,7 +1813,7 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
             guard pending else { return }
 
             if peripheral.state == .disconnected {
-                let clients = Self.removeConnection(deviceId)
+                let clients = Self.connectionOwnership.removeConnection(deviceId)
                 let shouldEmit = self.stateQueue.sync {
                     guard self.pendingDisconnects.remove(deviceId) != nil else {
                         return false
@@ -1996,20 +1863,19 @@ public class QuickBlueDarwinPlugin: NSObject, FlutterPlugin, QuickBlueApi {
         var writeCompletions: [(Result<Void, Error>) -> Void] = []
         var notificationCompletions: [(Result<Void, Error>) -> Void] = []
         stateQueue.sync {
-            let prefix = "\(deviceId)/"
             if let writes = pendingWritesWithoutResponse.removeValue(forKey: deviceId) {
                 writeCompletions.append(contentsOf: writes.map(\.completion))
             }
             // Snapshot keys before removing to avoid mutating during iteration.
             let matchingReadKeys = pendingReads.keys.filter {
-                $0.hasPrefix(prefix)
+                $0.deviceId == deviceId
             }
             for key in matchingReadKeys {
                 if let queue = pendingReads.removeValue(forKey: key) {
                     readCompletions.append(contentsOf: queue)
                 }
             }
-            let matchingKeys = pendingWrites.keys.filter { $0.hasPrefix(prefix) }
+            let matchingKeys = pendingWrites.keys.filter { $0.deviceId == deviceId }
             for key in matchingKeys {
                 if let queue = pendingWrites.removeValue(forKey: key) {
                     writeCompletions.append(contentsOf: queue)
@@ -2062,7 +1928,7 @@ extension QuickBlueDarwinPlugin {
         stateQueue.sync {
             for peripheral in peripherals {
                 if peripheral.state != .disconnected {
-                    let attachment = Self.attachConnection(
+                    let attachment = Self.connectionOwnership.attach(
                         peripheral.identifier.uuidString,
                         client: self
                     )
@@ -2095,21 +1961,6 @@ extension QuickBlueDarwinPlugin {
                 deviceId: peripheral.identifier.uuidString,
                 state: state,
                 status: .success
-            )
-        }
-    }
-
-    private func centralManager(
-        _ central: CBCentralManager,
-        didDiscover peripheral: CBPeripheral,
-        advertisementData: [String: Any],
-        rssi RSSI: NSNumber
-    ) {
-        Self.managerRegistry.forEachActiveClient { client in
-            client.handleDiscoveredPeripheral(
-                peripheral,
-                advertisementData: advertisementData,
-                rssi: RSSI
             )
         }
     }
@@ -2175,7 +2026,7 @@ extension QuickBlueDarwinPlugin {
         didConnect peripheral: CBPeripheral
     ) {
         let deviceId = peripheral.identifier.uuidString
-        guard let host = Self.host(for: deviceId) else { return }
+        guard let host = Self.connectionOwnership.host(for: deviceId) else { return }
         if host !== self {
             host.centralManager(central, didConnect: peripheral)
             return
@@ -2204,7 +2055,7 @@ extension QuickBlueDarwinPlugin {
         error: Error?
     ) {
         let deviceId = peripheral.identifier.uuidString
-        guard let host = Self.host(for: deviceId) else { return }
+        guard let host = Self.connectionOwnership.host(for: deviceId) else { return }
         if host !== self {
             host.centralManager(
                 central,
@@ -2218,7 +2069,7 @@ extension QuickBlueDarwinPlugin {
             lastDisconnectTimes[deviceId] = ProcessInfo.processInfo.systemUptime
             return requested
         }
-        let clients = Self.removeConnection(deviceId)
+        let clients = Self.connectionOwnership.removeConnection(deviceId)
         for client in clients {
             client.emitConnectionState(
                 deviceId: deviceId,
@@ -2236,7 +2087,7 @@ extension QuickBlueDarwinPlugin {
         error: Error?
     ) {
         let deviceId = peripheral.identifier.uuidString
-        guard let host = Self.host(for: deviceId) else { return }
+        guard let host = Self.connectionOwnership.host(for: deviceId) else { return }
         if host !== self {
             host.centralManager(
                 central,
@@ -2245,7 +2096,8 @@ extension QuickBlueDarwinPlugin {
             )
             return
         }
-        let clients = Self.removeConnection(deviceId)
+        let clients = Self.connectionOwnership.removeConnection(deviceId)
+        pendingServiceDiscovery.removeValue(forKey: deviceId)
         stateQueue.sync {
             let disconnectRequested = pendingDisconnects.remove(deviceId) != nil
             lastDisconnectTimes[deviceId] = ProcessInfo.processInfo.systemUptime
@@ -2309,21 +2161,13 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
         didDiscoverServices error: Error?
     ) {
         let deviceId = peripheral.identifier.uuidString
-        guard error == nil, let services = peripheral.services else {
+        guard error == nil, let services = peripheral.services, !services.isEmpty else {
             pendingServiceDiscovery.removeValue(forKey: deviceId)
-            Self.emitServiceDiscoveryComplete(deviceId: deviceId)
+            Self.finishServiceDiscovery(deviceId: deviceId, error: error)
             return
         }
 
-        pendingServiceDiscovery[deviceId] = Set(
-            services.map { $0.uuid.uuidStr }
-        )
-        if services.isEmpty {
-            pendingServiceDiscovery.removeValue(forKey: deviceId)
-            Self.emitServiceDiscoveryComplete(deviceId: deviceId)
-            return
-        }
-
+        pendingServiceDiscovery[deviceId] = Set(services.map(ObjectIdentifier.init))
         for service in services {
             peripheral.discoverCharacteristics(nil, for: service)
         }
@@ -2335,6 +2179,14 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
         error: Error?
     ) {
         let deviceId = peripheral.identifier.uuidString
+        guard pendingServiceDiscovery[deviceId]?.remove(ObjectIdentifier(service)) != nil else {
+            return
+        }
+        if let error = error {
+            pendingServiceDiscovery.removeValue(forKey: deviceId)
+            Self.finishServiceDiscovery(deviceId: deviceId, error: error)
+            return
+        }
         Self.emitServiceDiscovered(
             deviceId: deviceId,
             service: PlatformServiceDiscovered(
@@ -2345,10 +2197,9 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
                 }
             )
         )
-        pendingServiceDiscovery[deviceId]?.remove(service.uuid.uuidStr)
         if pendingServiceDiscovery[deviceId]?.isEmpty == true {
             pendingServiceDiscovery.removeValue(forKey: deviceId)
-            Self.emitServiceDiscoveryComplete(deviceId: deviceId)
+            Self.finishServiceDiscovery(deviceId: deviceId, error: nil)
         }
     }
 
@@ -2359,10 +2210,7 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
     ) {
         // Resolve the matching write-with-response completion. Extract it under
         // the lock, then invoke it outside to avoid reentrancy on stateQueue.
-        let key = writeKey(
-            peripheral.identifier.uuidString,
-            characteristic.uuid.uuidStr
-        )
+        let key = CharacteristicKey(peripheral.identifier.uuidString, characteristic)
         var completion: ((Result<Void, Error>) -> Void)?
         stateQueue.sync {
             completion = popPending(key, from: &pendingWrites)
@@ -2386,10 +2234,7 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
         didUpdateValueFor characteristic: CBCharacteristic,
         error: Error?
     ) {
-        let key = writeKey(
-            peripheral.identifier.uuidString,
-            characteristic.uuid.uuidStr
-        )
+        let key = CharacteristicKey(peripheral.identifier.uuidString, characteristic)
         var completion:
             ((Result<FlutterStandardTypedData, Error>) -> Void)?
         stateQueue.sync {
@@ -2418,7 +2263,7 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
                 characteristicId: characteristic.uuid.uuidStr,
                 value: FlutterStandardTypedData(bytes: value)
             )
-            for client in Self.clients(for: peripheral.identifier.uuidString) {
+            for client in Self.connectionOwnership.clients(for: peripheral.identifier.uuidString) {
                 client.emitCharacteristicValue(valueChanged)
             }
         } else {
@@ -2454,7 +2299,8 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
                 "[quick_blue] setNotifiable failed for \(characteristic.uuid.uuidStr) on \(peripheral.identifier.uuidString): \(error.localizedDescription)"
             )
             for update in pendingUpdates.reversed() {
-                Self.restoreNotificationClaim(
+                Self.connectionOwnership.restoreNotificationClaim(
+                    deviceId: key.deviceId,
                     key: key,
                     client: update.client,
                     property: update.previousProperty
@@ -2479,53 +2325,31 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
         didOpen channel: CBL2CAPChannel?,
         error: Error?
     ) {
-        stateQueue.sync {
-            guard let channel = channel else {
-                return
+        let deviceId = peripheral.identifier.uuidString
+        func emit(_ event: PlatformL2CapSocketEvent) {
+            for client in Self.connectionOwnership.clients(for: deviceId) {
+                client.l2CapSocketEventsListener.onEvent(event: event)
             }
-
-            let streamDelegate = L2CapStreamDelegate(
+        }
+        guard let channel = channel, error == nil else {
+            emit(.init(
+                deviceId: deviceId,
+                error: error?.localizedDescription ?? "CoreBluetooth returned no L2CAP channel."
+            ))
+            return
+        }
+        stateQueue.sync {
+            streamDelegates[deviceId] = L2CapStreamDelegate(
                 channel: channel,
-                onOpen: {
-                    let event = PlatformL2CapSocketEvent(
-                        deviceId: peripheral.identifier.uuidString,
-                        opened: true
-                    )
-                    for client in Self.clients(for: peripheral.identifier.uuidString) {
-                        client.l2CapSocketEventsListener.onEvent(event: event)
-                    }
+                onOpen: { emit(.init(deviceId: deviceId, opened: true)) },
+                onData: { data in
+                    emit(.init(deviceId: deviceId, data: FlutterStandardTypedData(bytes: data)))
                 },
-                onData: {
-                    data in
-                    let event = PlatformL2CapSocketEvent(
-                        deviceId: peripheral.identifier.uuidString,
-                        data: FlutterStandardTypedData(bytes: data)
-                    )
-                    for client in Self.clients(for: peripheral.identifier.uuidString) {
-                        client.l2CapSocketEventsListener.onEvent(event: event)
-                    }
-                },
-                onClose: {
-                    let event = PlatformL2CapSocketEvent(
-                        deviceId: peripheral.identifier.uuidString,
-                        closed: true
-                    )
-                    for client in Self.clients(for: peripheral.identifier.uuidString) {
-                        client.l2CapSocketEventsListener.onEvent(event: event)
-                    }
-                },
+                onClose: { emit(.init(deviceId: deviceId, closed: true)) },
                 onError: { error in
-                    let event = PlatformL2CapSocketEvent(
-                        deviceId: peripheral.identifier.uuidString,
-                        error: error?.localizedDescription
-                    )
-                    for client in Self.clients(for: peripheral.identifier.uuidString) {
-                        client.l2CapSocketEventsListener.onEvent(event: event)
-                    }
-
+                    emit(.init(deviceId: deviceId, error: error?.localizedDescription))
                 }
             )
-            streamDelegates[peripheral.identifier.uuidString] = streamDelegate
         }
     }
 }
@@ -2533,14 +2357,12 @@ extension QuickBlueDarwinPlugin: CBPeripheralDelegate {
 class L2CapStreamDelegate: NSObject, @preconcurrency StreamDelegate {
     // MARK: - Properties
 
-    // Streams are non-optional and private for encapsulation.
     private let inputStream: InputStream
     private let outputStream: OutputStream
 
     // Keep a reference to the channel to manage its lifecycle.
     private var channel: CBL2CAPChannel?
 
-    // Callbacks with clearer, more modern Swift naming.
     private let onOpen: () -> Void
     private let onData: (Data) -> Void
     private let onClose: () -> Void
@@ -2583,7 +2405,6 @@ class L2CapStreamDelegate: NSObject, @preconcurrency StreamDelegate {
     }
 
     deinit {
-        // Ensure the buffer is deallocated when this object is destroyed.
         readBuffer.deallocate()
         // The public close() method handles the rest of the cleanup.
     }
@@ -2608,7 +2429,6 @@ class L2CapStreamDelegate: NSObject, @preconcurrency StreamDelegate {
 
     /// Closes the connection and cleans up all resources.
     public func close() {
-        // This method is now the single entry point for a "clean" shutdown.
         DispatchQueue.main.async {
             self.handleClose()
         }
@@ -2655,11 +2475,9 @@ class L2CapStreamDelegate: NSObject, @preconcurrency StreamDelegate {
             let bytesRead = inputStream.read(readBuffer, maxLength: bufferSize)
 
             if bytesRead > 0 {
-                // Create a Data object by copying the read bytes.
                 let data = Data(bytes: readBuffer, count: bytesRead)
                 onData(data)
             } else if bytesRead < 0, let error = inputStream.streamError {
-                // Error occurred during read.
                 onError(error)
                 handleClose()
                 break
@@ -2672,7 +2490,6 @@ class L2CapStreamDelegate: NSObject, @preconcurrency StreamDelegate {
 
     @MainActor
     private func sendData() {
-        // Ensure there is data to send and space in the output buffer.
         guard !outgoingData.isEmpty, outputStream.hasSpaceAvailable else {
             return
         }
@@ -2682,10 +2499,8 @@ class L2CapStreamDelegate: NSObject, @preconcurrency StreamDelegate {
         }
 
         if bytesWritten > 0 {
-            // Efficiently remove the data that was sent.
             outgoingData.removeFirst(bytesWritten)
         } else if bytesWritten < 0, let error = outputStream.streamError {
-            // Error occurred during write.
             onError(error)
             handleClose()
         }
@@ -2707,7 +2522,6 @@ class L2CapStreamDelegate: NSObject, @preconcurrency StreamDelegate {
         inputStream.delegate = nil
         outputStream.delegate = nil
 
-        // Release the reference to the channel, allowing it to be deallocated.
         channel = nil
         outgoingData.removeAll()
 
@@ -2760,11 +2574,6 @@ class ScanResultListener: ScanResultsStreamHandler {
             eventSink.success(event)
         }
     }
-
-    func onEventsDone() {
-        eventSink?.endOfStream()
-        eventSink = nil
-    }
 }
 
 class L2CapSocketEventsListener: L2CapSocketEventsStreamHandler {
@@ -2781,11 +2590,6 @@ class L2CapSocketEventsListener: L2CapSocketEventsStreamHandler {
         if let eventSink = eventSink {
             eventSink.success(event)
         }
-    }
-
-    func onEventsDone() {
-        eventSink?.endOfStream()
-        eventSink = nil
     }
 }
 

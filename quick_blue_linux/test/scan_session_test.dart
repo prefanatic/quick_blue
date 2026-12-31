@@ -203,6 +203,66 @@ void main() {
     expect(results, hasLength(1));
   });
 
+  test(
+    'full UUID matching tracks changes and preserves advertised order',
+    () async {
+      const uuid = '01234567-89ab-cdef-0123-456789abcdef';
+      await platform.startScan(
+        scanFilter: ScanFilter(
+          serviceUuids: [uuid.toUpperCase(), uuid.replaceAll('-', '')],
+        ),
+      );
+      await listen();
+      expect(results, isEmpty);
+      device.uuids = [BlueZUUID.short(0x180f), BlueZUUID.fromString(uuid)];
+      await change('UUIDs');
+      expect(results.single.serviceUuids, [
+        '0000180f-0000-1000-8000-00805f9b34fb',
+        uuid,
+      ]);
+      device.uuids = [];
+      await change('UUIDs');
+      expect(results, hasLength(1));
+    },
+  );
+
+  test(
+    'non-hex filters remain forwarded and never match by themselves',
+    () async {
+      const malformed = '0000180d-0000-1000-8000-00805f9b34fg';
+      await platform.startScan(
+        scanFilter: ScanFilter(serviceUuids: [malformed]),
+      );
+      expect(adapter.filter['uuids'], [malformed]);
+      await listen();
+      expect(results, isEmpty);
+      await platform.stopScan();
+      await platform.startScan(
+        scanFilter: ScanFilter(serviceUuids: [malformed, '180D']),
+      );
+      client.added.add(device);
+      await pumpEventQueue();
+      expect(results, hasLength(1));
+      await platform.stopScan();
+      await platform.startScan();
+      device.uuids = [];
+      client.added.add(device);
+      await pumpEventQueue();
+      expect(results, hasLength(2));
+    },
+  );
+
+  test(
+    'invalid UUID length after removing dashes fails before submission',
+    () async {
+      await expectLater(
+        platform.startScan(scanFilter: ScanFilter(serviceUuids: ['-123'])),
+        throwsArgumentError,
+      );
+      expect(adapter.calls, isEmpty);
+    },
+  );
+
   test('all manufacturer prefixes and service data must match', () async {
     device.manufacturerData = {
       const BlueZManufacturerId(1): [1, 2],

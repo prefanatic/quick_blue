@@ -172,7 +172,9 @@ class _HardwarePageState extends State<HardwarePage> {
 
   Future<void> run() async {
     if (busy) return;
+    final writeThisRun = allowWrite;
     setState(() {
+      allowWrite = false;
       busy = true;
       stages.clear();
       selectedProfile = null;
@@ -183,18 +185,6 @@ class _HardwarePageState extends State<HardwarePage> {
     try {
       final p = parse();
       initializeStages(p);
-      for (var cycle = 1; cycle <= (p['repeat'] as int); cycle++) {
-        for (final name in [
-          'connect',
-          'discovery',
-          'read assertion',
-          'safe write',
-          'notification',
-          'disconnect cleanup',
-        ]) {
-          record('$cycle $name', 'BLOCKED', 'Not executed.');
-        }
-      }
       record('permission cancel', 'BLOCKED', 'Run separate cancel check.');
       record('peripheral loss/recovery', 'BLOCKED', 'Run separate loss check.');
       // Must be the first asynchronous API: no awaited availability preflight.
@@ -228,7 +218,7 @@ class _HardwarePageState extends State<HardwarePage> {
               );
             });
           }
-          if (allowWrite) {
+          if (writeThisRun) {
             await stage('$cycle safe write', () async {
               require(
                 (p['writeCharacteristic'] as String).isNotEmpty &&
@@ -337,7 +327,10 @@ class _HardwarePageState extends State<HardwarePage> {
 
   Future<void> cancelCheck() async {
     if (busy) return;
-    setState(() => busy = true);
+    setState(() {
+      allowWrite = false;
+      busy = true;
+    });
     try {
       final p = prepareStandalone();
       final picker = pick(p);
@@ -419,7 +412,10 @@ class _HardwarePageState extends State<HardwarePage> {
       );
       return;
     }
-    setState(() => busy = true);
+    setState(() {
+      allowWrite = false;
+      busy = true;
+    });
     try {
       await stage('loss check connect', () => d.connect(timeout: deadline));
 
@@ -524,6 +520,9 @@ class _HardwarePageState extends State<HardwarePage> {
           ),
           TextField(
             controller: profile,
+            onChanged: (_) {
+              if (allowWrite) setState(() => allowWrite = false);
+            },
             minLines: 12,
             maxLines: 20,
             enabled: !busy,
@@ -537,7 +536,7 @@ class _HardwarePageState extends State<HardwarePage> {
                 ? null
                 : (value) => setState(() => allowWrite = value!),
             title: const Text(
-              'I authorize these known-safe write bytes on my selected peripheral',
+              'I authorize these known-safe write bytes for this selection only',
             ),
           ),
           Wrap(

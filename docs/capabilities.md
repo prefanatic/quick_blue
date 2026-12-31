@@ -45,6 +45,10 @@ On the five native targets, scan, connect/disconnect, managed connections, servi
 chunked writes, and notifications have implementations on all five targets.
 That does not mean every peripheral supports every characteristic operation.
 Windows discovery fails as a whole if enumeration of one returned service fails.
+Windows availability waits for the radio query. Connected-device queries use
+the system list and check all requested services, including for devices that
+another process connected. Call `connect()` to attach before GATT operations.
+A Windows read returns its own response even when a notification arrives first.
 
 Dart fragment in an async function, with an existing `device`:
 

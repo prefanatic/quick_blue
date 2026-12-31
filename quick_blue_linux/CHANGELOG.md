@@ -1,10 +1,16 @@
 ## Unreleased
 
 - Map BlueZ authorization failures into cross-platform security recovery.
+- Compare BlueZ service UUIDs directly against per-scan filters.
 - Apply service-data UUID and payload-prefix filters to scan results.
+- Clear resolved Linux GATT targets by device without scanning other peers.
+- Stage one outgoing L2CAP chunk at a time, including after a stalled write.
 - Skip result construction on service-data filter misses.
 - Share BlueZ connections across Flutter engines using serialized per-engine
   D-Bus memberships, and disconnect physically only after the final client.
+- Drain Linux L2CAP receive bursts across bounded event-loop turns without
+  waiting a full poll interval after every 64 reads. Keep regular polling
+  when any listener pauses to limit additional buffering.
 
 ## 0.5.0 - 2026-07-10
 

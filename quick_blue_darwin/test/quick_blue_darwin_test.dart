@@ -113,6 +113,40 @@ void main() {
     QuickBlueInstrumentation.observer = null;
   });
 
+  test('native discovery failure rejects the pending device query', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockDecodedMessageHandler<Object?>(
+      const BasicMessageChannel<Object?>(
+        discoverServicesChannelName,
+        messages.QuickBlueApi.pigeonChannelCodec,
+      ),
+      (_) async => <Object?>[null],
+    );
+    _mockEventChannel(restorationEventsChannelName, []);
+    final device = QuickBlueDarwin().device('device-a');
+    final result = expectLater(
+      device.discoverServices(),
+      throwsA(
+        isA<QuickBlueException>()
+            .having((e) => e.code, 'code', QuickBlueErrorCode.operationFailed)
+            .having((e) => e.deviceId, 'device', 'device-a')
+            .having((e) => e.message, 'message', 'radio failure'),
+      ),
+    );
+    await pumpEventQueue();
+    await messenger.handlePlatformMessage(
+      'dev.flutter.pigeon.quick_blue_darwin.QuickBlueFlutterApi.onServiceDiscoveryFailed',
+      messages.QuickBlueFlutterApi.pigeonChannelCodec.encodeMessage(<Object?>[
+        'device-a',
+        'radio failure',
+      ]),
+      (_) {},
+    );
+    await _sendFlutterApiMessage('onServiceDiscoveryComplete', 'device-a');
+    await result;
+  });
+
   test('registers as platform implementation', () {
     final previous = QuickBluePlatform.instance;
     try {
@@ -301,12 +335,12 @@ void main() {
     );
     await platform.readValue('device-a', 'service-a', 'characteristic-a');
 
-    expect(sentMessages[isBluetoothAvailableChannelName], isNull);
+    expect(sentMessages, containsPair(isBluetoothAvailableChannelName, null));
     expect(sentMessages[getConnectedPeripheralsChannelName], <Object?>[
       <String>['180d'],
     ]);
     expect(connectedDevices.map((device) => device.id), <String>['device-a']);
-    expect(sentMessages[stopScanChannelName], isNull);
+    expect(sentMessages, containsPair(stopScanChannelName, null));
     expect(sentMessages[connectChannelName], <Object?>['device-a']);
     expect(sentMessages[disconnectChannelName], <Object?>['device-a']);
     expect(sentMessages[discoverServicesChannelName], <Object?>['device-a']);
@@ -541,21 +575,27 @@ void main() {
     expect(platform.scanResultStream, same(platform.scanResultStream));
   });
 
-  test('startScan sends null filters for an unfiltered scan', () async {
-    Object? sentMessage;
+  List<Object?> Function() captureStartScan() {
+    const reply = <Object?>[];
     const channel = BasicMessageChannel<Object?>(
       startScanChannelName,
       messages.QuickBlueApi.pigeonChannelCodec,
     );
+    late List<Object?> sentMessage;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-          sentMessage = message;
-          return <Object?>[];
+          sentMessage = message as List<Object?>;
+          return reply;
         });
+    return () => sentMessage;
+  }
+
+  test('startScan sends null filters for an unfiltered scan', () async {
+    final sentMessage = captureStartScan();
 
     await QuickBlueDarwin().startScan();
 
-    final message = sentMessage as List<Object?>;
+    final message = sentMessage();
     expect(message[0], isNull);
     expect(message[1], isNull);
     expect(message[2], isNull);
@@ -567,16 +607,7 @@ void main() {
   test(
     'startScan forwards non-empty service UUID and manufacturer filters',
     () async {
-      Object? sentMessage;
-      const channel = BasicMessageChannel<Object?>(
-        startScanChannelName,
-        messages.QuickBlueApi.pigeonChannelCodec,
-      );
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-            sentMessage = message;
-            return <Object?>[];
-          });
+      final sentMessage = captureStartScan();
 
       final manufacturerData = <int, Uint8List>{
         76: Uint8List.fromList(<int>[1, 2, 3]),
@@ -589,7 +620,7 @@ void main() {
         ),
       );
 
-      final message = sentMessage as List<Object?>;
+      final message = sentMessage();
       expect(message[0], <String>['180d']);
       expect(message[1], manufacturerData);
       expect(message[2], isNull);
@@ -600,16 +631,7 @@ void main() {
   );
 
   test('startScan forwards Darwin scan options', () async {
-    Object? sentMessage;
-    const channel = BasicMessageChannel<Object?>(
-      startScanChannelName,
-      messages.QuickBlueApi.pigeonChannelCodec,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-          sentMessage = message;
-          return <Object?>[];
-        });
+    final sentMessage = captureStartScan();
 
     await QuickBlueDarwin().startScan(
       scanOptions: ScanOptions(
@@ -620,7 +642,7 @@ void main() {
       ),
     );
 
-    final message = sentMessage as List<Object?>;
+    final message = sentMessage();
     expect(message[2], isNull);
     final options = message[3] as messages.PlatformDarwinScanOptions;
     expect(options.allowDuplicates, isFalse);

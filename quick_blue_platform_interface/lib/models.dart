@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:collection/collection.dart';
 
 import 'src/quick_blue_exception.dart';
+import 'src/scan_filter.dart';
 
 const _stringListEquality = ListEquality<String>();
 const _deepEquality = DeepCollectionEquality();
@@ -294,7 +295,7 @@ class BlueScanResult {
         'rssi: $rssi, '
         'advertisedDateTime: $advertisedDateTime, '
         'serviceUuids: $serviceUuids, '
-        'serviceData: ${_stringByteMapToString(_serviceData)}'
+        'serviceData: ${_byteMapToString(_serviceData)}'
         ')';
   }
 }
@@ -339,14 +340,12 @@ class ScanFilter {
   /// service data advertised for that UUID. Multiple entries use OR semantics.
   Map<String, Uint8List>? get serviceData {
     final data = _serviceData;
-    return data == null ? null : _copyServiceDataFilter(data);
+    return data == null ? null : ServiceDataSnapshot(data);
   }
 
   /// Manufacturer data keyed by company identifier.
-  Map<int, Uint8List>? get manufacturerData {
-    final data = _manufacturerData;
-    return data == null ? null : _copyManufacturerData(data);
-  }
+  Map<int, Uint8List>? get manufacturerData =>
+      _copyManufacturerData(_manufacturerData);
 
   /// A deep copy of this filter.
   ///
@@ -356,12 +355,8 @@ class ScanFilter {
   ScanFilter copy() {
     return ScanFilter(
       serviceUuids: serviceUuids,
-      serviceData: _serviceData == null
-          ? null
-          : _copyServiceDataFilter(_serviceData),
-      manufacturerData: _manufacturerData == null
-          ? null
-          : _copyManufacturerData(_manufacturerData),
+      serviceData: _serviceData,
+      manufacturerData: _manufacturerData,
       rssi: rssi,
     );
   }
@@ -390,8 +385,8 @@ class ScanFilter {
   String toString() {
     return 'ScanFilter('
         'serviceUuids: $serviceUuids, '
-        'serviceData: ${_nullableStringByteMapToString(_serviceData)}, '
-        'manufacturerData: ${_intByteMapToString(_manufacturerData)}, '
+        'serviceData: ${_byteMapToString(_serviceData)}, '
+        'manufacturerData: ${_byteMapToString(_manufacturerData)}, '
         'rssi: $rssi'
         ')';
   }
@@ -1142,10 +1137,8 @@ class BleCompanionFilter {
   final Map<int, Uint8List>? _manufacturerData;
 
   /// Manufacturer data keyed by company identifier.
-  Map<int, Uint8List>? get manufacturerData {
-    final data = _manufacturerData;
-    return data == null ? null : _copyManufacturerData(data);
-  }
+  Map<int, Uint8List>? get manufacturerData =>
+      _copyManufacturerData(_manufacturerData);
 
   @override
   bool operator ==(Object other) {
@@ -1173,7 +1166,7 @@ class BleCompanionFilter {
         'deviceId: $deviceId, '
         'namePattern: $namePattern, '
         'serviceUuids: $serviceUuids, '
-        'manufacturerData: ${_intByteMapToString(_manufacturerData)}'
+        'manufacturerData: ${_byteMapToString(_manufacturerData)}'
         ')';
   }
 }
@@ -1225,20 +1218,9 @@ Map<String, Uint8List> _copyStringByteMap(Map<String, Uint8List> data) {
   );
 }
 
-String _intByteMapToString(Map<int, Uint8List>? data) {
-  if (data == null) {
-    return 'null';
-  }
-
+String _byteMapToString<K>(Map<K, Uint8List>? data) {
+  if (data == null) return 'null';
   return data.map((key, value) => MapEntry(key, value.toList())).toString();
-}
-
-String _stringByteMapToString(Map<String, Uint8List> data) {
-  return data.map((key, value) => MapEntry(key, value.toList())).toString();
-}
-
-String _nullableStringByteMapToString(Map<String, Uint8List>? data) {
-  return data == null ? 'null' : _stringByteMapToString(data);
 }
 
 /// Device connection state.

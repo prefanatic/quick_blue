@@ -43,6 +43,31 @@ void main() {
     }
   });
 
+  test(
+    'stream failure during snapshot is handled without starting pairing',
+    () async {
+      var reads = 0;
+      final recovery = AndroidSecurityRecovery(
+        stateChanges: events.stream,
+        readState: (_) async {
+          if (++reads == 2) {
+            events.addError(StateError('bond stream failed'));
+            await pumpEventQueue();
+          }
+          return BluetoothBondState.notBonded;
+        },
+        startPairing: (_) async {
+          pairingCalls++;
+        },
+      );
+      expect(
+        await recovery.perform(deviceId),
+        QuickBlueSecurityRecoveryResult.userActionRequired,
+      );
+      expect(pairingCalls, 0);
+    },
+  );
+
   AndroidSecurityRecovery buildRecovery() {
     return AndroidSecurityRecovery(
       stateChanges: events.stream,
@@ -66,7 +91,7 @@ void main() {
   /// later test.
   void emitBondState(
     BluetoothBondState state, {
-    Duration? after,
+    required Duration after,
     String? forDevice,
   }) {
     final controller = events;
@@ -82,11 +107,7 @@ void main() {
       }
     }
 
-    if (after == null) {
-      send();
-    } else {
-      scheduledEvents.add(Timer(after, send));
-    }
+    scheduledEvents.add(Timer(after, send));
   }
 
   test('a bond timeout cancels its state subscription', () async {
@@ -295,7 +316,9 @@ void main() {
     final recovery = AndroidSecurityRecovery(
       stateChanges: events.stream,
       readState: (_) async => throw StateError('read failed'),
-      startPairing: (_) async {},
+      startPairing: (_) async {
+        pairingCalls++;
+      },
       bondStateQueryTimeout: const Duration(milliseconds: 20),
     );
 
@@ -306,33 +329,37 @@ void main() {
     expect(pairingCalls, 0);
   });
 
-  test('a failing explicit pairing asks the user', () async {
-    final recovery = AndroidSecurityRecovery(
-      stateChanges: events.stream,
-      readState: (_) async => BluetoothBondState.notBonded,
-      startPairing: (_) async => throw StateError('pairing failed'),
-      implicitBondStartTimeout: const Duration(milliseconds: 20),
-      bondStateQueryTimeout: const Duration(milliseconds: 100),
-    );
+  testWidgets('a failing explicit pairing asks the user', (tester) async {
+    onPairing = () async => throw StateError('pairing failed');
+    final recovery = buildRecovery();
+    final result = recovery.perform(deviceId);
+    await tester.pump();
+    await tester.pump(recovery.implicitBondStartTimeout);
 
+    expect(pairingCalls, 1);
     expect(
-      await recovery.perform(deviceId),
-      QuickBlueSecurityRecoveryResult.userActionRequired,
+      events.hasListener,
+      isFalse,
+      reason: 'must not wait for another timeout',
     );
+    expect(await result, QuickBlueSecurityRecoveryResult.userActionRequired);
   });
 
-  test('a bond-state stream error asks the user', () async {
-    final controller = events;
-    scheduledEvents.add(
-      Timer(const Duration(milliseconds: 30), () {
-        controller.addError(StateError('stream failed'));
-      }),
-    );
+  testWidgets('a bond-state stream error asks the user without pairing', (
+    tester,
+  ) async {
+    final result = buildRecovery().perform(deviceId);
+    await tester.pump();
+    events.addError(StateError('stream failed'));
+    await tester.pump();
 
+    expect(pairingCalls, 0);
     expect(
-      await buildRecovery().perform(deviceId),
-      QuickBlueSecurityRecoveryResult.userActionRequired,
+      events.hasListener,
+      isFalse,
+      reason: 'must settle before the implicit deadline',
     );
+    expect(await result, QuickBlueSecurityRecoveryResult.userActionRequired);
   });
 
   test('a state change for another device is ignored', () async {

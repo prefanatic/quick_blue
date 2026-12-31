@@ -88,9 +88,8 @@ class BluetoothGatt {
   /// Returns whether [characteristic] exists in the discovered GATT view.
   ///
   /// Pass [service] to restrict the lookup to a single service. An ambiguous
-  /// characteristic still returns `true` because the characteristic exists, but
-  /// [characteristic] or [characteristicInfo] will require a service UUID to
-  /// resolve it uniquely.
+  /// characteristic still returns `true`. Providing a service UUID resolves
+  /// ambiguity only when that service contains one matching characteristic.
   bool hasCharacteristic(String characteristic, {String? service}) {
     try {
       _resolveCharacteristic(characteristic, service: service);
@@ -104,6 +103,68 @@ class BluetoothGatt {
       }
       rethrow;
     }
+  }
+
+  // Store only integer fingerprints, never normalized strings or result lists.
+  // The immutable snapshot keeps these positions aligned with discovery order.
+  late final _serviceHashes = [
+    for (final group in services) _uuidHash(group.uuid),
+  ];
+  late final _characteristicHashes = List<List<int>?>.filled(
+    services.length,
+    null,
+  );
+
+  bool _searched = false;
+
+  List<_BluetoothGattCharacteristic> _findMatches(
+    String characteristic,
+    String? service,
+  ) {
+    // Keep a one-shot lookup allocation-light, especially for large snapshots.
+    if (!_searched) {
+      _searched = true;
+      return [
+        for (final group in services)
+          if (service == null || matchesBluetoothUuid(group.uuid, service))
+            for (final info in group.characteristicDetails)
+              if (matchesBluetoothUuid(info.uuid, characteristic))
+                _BluetoothGattCharacteristic(
+                  service: group,
+                  characteristic: info,
+                ),
+      ];
+    }
+
+    final matches = <_BluetoothGattCharacteristic>[];
+    final serviceHash = service == null ? null : _uuidHash(service);
+    final characteristicHash = _uuidHash(characteristic);
+    for (var i = 0; i < services.length; i++) {
+      final group = services[i];
+      if (service != null &&
+          (_serviceHashes[i] != serviceHash ||
+              !matchesBluetoothUuid(group.uuid, service))) {
+        continue;
+      }
+
+      final details = group.characteristicDetails;
+      final hashes = _characteristicHashes[i] ??= [
+        for (final info in details) _uuidHash(info.uuid),
+      ];
+      for (var j = 0; j < hashes.length; j++) {
+        // A hash hit is only a candidate, including for malformed identifiers.
+        if (hashes[j] == characteristicHash &&
+            matchesBluetoothUuid(details[j].uuid, characteristic)) {
+          matches.add(
+            _BluetoothGattCharacteristic(
+              service: group,
+              characteristic: details[j],
+            ),
+          );
+        }
+      }
+    }
+    return matches;
   }
 
   _BluetoothGattCharacteristic _resolveCharacteristic(
@@ -123,27 +184,7 @@ class BluetoothGatt {
             'before resolving characteristics.',
       );
     }
-    final matches = <_BluetoothGattCharacteristic>[];
-    for (final discoveredService in services) {
-      if (service != null &&
-          !matchesBluetoothUuid(discoveredService.uuid, service)) {
-        continue;
-      }
-      for (final discoveredCharacteristic
-          in discoveredService.characteristicDetails) {
-        if (matchesBluetoothUuid(
-          discoveredCharacteristic.uuid,
-          characteristic,
-        )) {
-          matches.add(
-            _BluetoothGattCharacteristic(
-              service: discoveredService,
-              characteristic: discoveredCharacteristic,
-            ),
-          );
-        }
-      }
-    }
+    final matches = _findMatches(characteristic, service);
 
     if (matches.isEmpty) {
       final serviceContext = service == null ? '' : ' under service $service';
@@ -163,15 +204,25 @@ class BluetoothGatt {
           .map((match) => match.service.uuid)
           .toSet()
           .join(', ');
+      final sameService = matches.every(
+        (match) => matchesBluetoothUuid(
+          match.service.uuid,
+          matches.first.service.uuid,
+        ),
+      );
       throw QuickBlueException(
         code: QuickBlueErrorCode.ambiguous,
+        serviceId: service,
         operation: 'resolveCharacteristic',
         deviceId: deviceId,
         characteristicId: characteristic,
         details: services,
-        message:
-            'Characteristic $characteristic was found under multiple services '
-            'on Bluetooth device $deviceId: $services. Specify a service UUID.',
+        message: sameService
+            ? 'Characteristic $characteristic occurs more than once under '
+                  'service UUID ${matches.first.service.uuid} on Bluetooth device '
+                  '$deviceId. UUIDs alone cannot distinguish these instances.'
+            : 'Characteristic $characteristic was found under multiple services '
+                  'on Bluetooth device $deviceId: $services. Specify a service UUID.',
       );
     }
 
@@ -190,3 +241,5 @@ class _BluetoothGattCharacteristic {
   final BluetoothService service;
   final BluetoothCharacteristicInfo characteristic;
 }
+
+int _uuidHash(String uuid) => (canonicalBluetoothUuid(uuid) ?? uuid).hashCode;

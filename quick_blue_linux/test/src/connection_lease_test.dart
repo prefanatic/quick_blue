@@ -36,8 +36,6 @@ final class _FakeBus implements ConnectionLeaseBus {
   /// excluded so a test can tell entry from lock polling.
   final List<String> clientRequests = [];
 
-  int listNamesCalls = 0;
-
   /// Awaited before a `requestName`/`listNames` call is served, so a test can
   /// hold an operation inside its critical section and observe who else enters.
   Future<void> Function(String name)? beforeRequestName;
@@ -112,7 +110,6 @@ final class _FakeBus implements ConnectionLeaseBus {
 
   @override
   Future<List<String>> listNames() async {
-    listNamesCalls += 1;
     await beforeListNames?.call();
     return {'org.freedesktop.DBus', 'org.bluez', ...state.owners.keys}.toList();
   }
@@ -177,7 +174,6 @@ void main() {
   });
 
   group('hasOtherConnectionClients', () {
-    const testPid = 42;
     final prefix = connectionLeaseNamePrefix('AA:BB:CC:DD:EE:FF', pid: testPid);
 
     test('ignores the name being released', () {
@@ -332,7 +328,6 @@ void main() {
         final bus = _FakeBus();
         final lease = DbusConnectionLease.withBus(bus);
         await lease.attach(deviceId);
-        bus.requestCalls.clear();
 
         var onLastClientCalls = 0;
         await lease.detach(deviceId, () async => onLastClientCalls += 1);
@@ -430,7 +425,6 @@ void main() {
       releaseAttach.complete();
       await attachA;
       await attachB;
-      expect(attachBCompleted, isTrue);
 
       // Attach/detach contention on the same device: hold A inside detach (its
       // critical section runs after the lock is taken) and check B still waits.

@@ -9,6 +9,25 @@ sources: [{"id": "source1", "resource": "../quick_blue_darwin/darwin/quick_blue_
 
 # Darwin restoration and accessory setup
 
+## CoreBluetooth identifiers and filters
+
+Keep device IDs in the uppercase UUID form returned by CoreBluetooth. A connect
+request with a lowercase ID fails immediately because callbacks use the canonical
+UUID. Darwin accepts at most one manufacturer filter per scan. Manufacturer IDs
+and L2CAP PSMs must fit in an unsigned 16-bit integer (0–65535). An out-of-range PSM
+raises a Dart `RangeError` before opening a session or requesting device-wide
+cleanup. CoreBluetooth can still reject an L2CAP open, in which case the open future reports its error.
+
+## Service discovery
+
+Discovery waits for every service instance, including instances that share a
+UUID. A CoreBluetooth service or characteristic discovery error rejects
+`device.discoverServices()` with `QuickBlueErrorCode.operationFailed`. Service
+events may already have reached listeners before a later query fails. Pending
+reads and acknowledged writes match the native characteristic instance, so a
+callback from another service with the same characteristic UUID cannot finish
+the operation.
+
 ## GATT disconnect failures
 
 Pending reads, writes and notification updates rejected with native structured
@@ -86,6 +105,9 @@ the feature ends. `accessories()` lists authorized accessories; `remove()` revok
 one. `migrationDeviceId` migrates a known peripheral UUID. Once app-level
 AccessorySetupKit keys are present, CoreBluetooth scanning is limited to
 accessories authorized for the app. Quick Blue validates discovery declarations.
+The async entry points register requests on the main actor alongside
+AccessorySetupKit events. If the session is invalidated, both pending
+requests and requests registering against that invalidated session fail. The next request starts a new session.
 
 `isSupported()` is false on macOS and iOS before 18. Picker host-call mapping is
 unit-tested; it is not a hardware picker integration test.[^source2]

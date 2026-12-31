@@ -7,6 +7,7 @@ import 'package:meta/meta.dart';
 import '../models.dart';
 import 'bluetooth_characteristic.dart';
 import 'bluetooth_gatt.dart';
+import 'characteristic_lifecycle.dart';
 import 'observability.dart';
 import 'operation_wait.dart';
 import 'quick_blue_platform.dart';
@@ -71,9 +72,9 @@ class BluetoothDevice {
   ///
   /// Use [characteristic] for a service-scoped stream.
   Stream<BluetoothCharacteristicValue> get characteristicValueStream {
-    return _platform.characteristicValueStream.where(
-      (event) => event.deviceId == deviceId,
-    );
+    final values = _platform.characteristicValueStream;
+    if (values is DeviceValueStream) return values.forDevice(deviceId);
+    return values.where((event) => event.deviceId == deviceId);
   }
 
   /// Connects and waits for a connected state event.
@@ -369,22 +370,12 @@ class BluetoothDevice {
     String characteristic,
     BleInputProperty bleInputProperty,
   ) {
-    return QuickBlueInstrumentation.observeFuture<void>(
-      kind: QuickBlueOperationKind.setNotifiable,
+    return BluetoothCharacteristic.internal(
       deviceId: deviceId,
       serviceId: service,
       characteristicId: characteristic,
-      inputProperty: bleInputProperty,
-      action: () => _platform.runWithSecurityRecovery(
-        deviceId,
-        () => _platform.setNotifiable(
-          deviceId,
-          service,
-          characteristic,
-          bleInputProperty,
-        ),
-      ),
-    );
+      platform: _platform,
+    ).setNotifiable(bleInputProperty);
   }
 
   /// Reads a characteristic value.

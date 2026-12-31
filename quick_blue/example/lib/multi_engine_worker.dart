@@ -43,6 +43,13 @@ Future<void> multiEngineWorkerMain() async {
       case 'disconnect':
         await device.disconnect().timeout(const Duration(seconds: 10));
         return null;
+      case 'nextNotification':
+        return nextNotification(
+          device.characteristic(
+            arguments['serviceId'] as String,
+            arguments['characteristicId'] as String,
+          ),
+        );
       case 'setNotifiable':
         final serviceId = arguments['serviceId'] as String;
         final characteristicId = arguments['characteristicId'] as String;
@@ -70,6 +77,12 @@ Future<void> multiEngineWorkerMain() async {
   });
   await _signalReady();
 }
+
+// A read or a new notifications() subscription could mask a lost claim.
+Future<Uint8List> nextNotification(
+  BluetoothCharacteristic characteristic, {
+  Duration timeout = const Duration(seconds: 10),
+}) => characteristic.valueStream.timeout(timeout).first;
 
 Future<void> _waitForBluetooth() async {
   final deadline = DateTime.now().add(const Duration(seconds: 8));

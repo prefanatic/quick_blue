@@ -91,7 +91,8 @@ class BluetoothCharacteristic {
   /// Enables notifications or indications while the returned stream is active.
   ///
   /// Values are not forwarded until notification setup succeeds. Canceling the
-  /// stream disables updates again.
+  /// last active subscription disables updates again. A device disconnect
+  /// ends subscriptions. Subscribe again after reconnecting.
   /// Security failures during setup trigger one coordinated recovery attempt.
   Stream<Uint8List> notifications({
     BleInputProperty bleInputProperty = BleInputProperty.notification,
@@ -173,10 +174,9 @@ class BluetoothCharacteristic {
 
   /// Writes [value] to the characteristic.
   ///
-  /// Without response, completion means local acceptance, not peer receipt:
-  /// Darwin completes at CoreBluetooth handoff (or rejects a full native buffer
-  /// with an invalid-state error); Android awaits its native write callback;
-  /// Linux awaits the BlueZ D-Bus reply; Windows awaits the WinRT write result.
+  /// Without response, completion means local acceptance. Darwin waits for
+  /// buffer space and completes at CoreBluetooth handoff. Android awaits its
+  /// native write callback, Linux the BlueZ reply and Windows the WinRT result.
   /// Await writes sequentially to respect platform backpressure. No automatic
   /// retry of busy errors, chunking, or protocol framing is performed.
   /// A rejected acknowledged write is retried once after security recovery.

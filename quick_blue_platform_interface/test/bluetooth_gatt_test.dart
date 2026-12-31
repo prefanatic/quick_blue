@@ -6,6 +6,77 @@ import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart
 import 'test_support/fake_quick_blue_platform.dart';
 
 void main() {
+  test('service-scoped duplicate characteristics remain ambiguous', () async {
+    final platform = FakeQuickBluePlatform(
+      discoveredServices: [
+        BluetoothService(
+          deviceId: 'device-a',
+          uuid: '180f',
+          characteristics: const ['2a19', '2a19'],
+        ),
+      ],
+    );
+    addTearDown(platform.dispose);
+    final gatt = await platform.device('device-a').discoverGatt();
+    for (final service in [null, '180F']) {
+      expect(
+        () => gatt.characteristic('2a19', service: service),
+        throwsA(
+          isA<QuickBlueException>()
+              .having((e) => e.code, 'code', QuickBlueErrorCode.ambiguous)
+              .having(
+                (e) => e.message,
+                'message',
+                allOf(
+                  contains('180f'),
+                  isNot(contains('multiple services')),
+                  isNot(contains('Specify a service')),
+                ),
+              ),
+        ),
+      );
+    }
+  });
+
+  test(
+    'native discovery failure rejects partial results and permits immediate retry',
+    () async {
+      final platform = FakeQuickBluePlatform(completesServiceDiscovery: false);
+      addTearDown(platform.dispose);
+      final device = platform.device('device-a');
+      const error = QuickBlueException(
+        code: QuickBlueErrorCode.operationFailed,
+        operation: 'discoverServices',
+        deviceId: 'device-a',
+        message: 'native failure',
+      );
+      final completions = <String>[];
+      final subscription = platform.serviceDiscoveryCompleteStream.listen(
+        completions.add,
+      );
+      addTearDown(subscription.cancel);
+      final first = expectLater(
+        device.discoverServices(),
+        throwsA(same(error)),
+      );
+      final joined = expectLater(device.discoverGatt(), throwsA(same(error)));
+      final peer = platform.device('device-b').discoverServices();
+      await pumpEventQueue();
+      platform.handleServiceDiscovered('device-a', 'partial', []);
+      platform.handleServiceDiscoveryFailed('device-a', error);
+      final retry = device.discoverServices();
+      await pumpEventQueue();
+      platform.onServiceDiscoveryComplete('device-b');
+      platform.handleServiceDiscovered('device-a', 'new', []);
+      platform.onServiceDiscoveryComplete('device-a');
+      await Future.wait([first, joined]);
+      expect(await peer, isEmpty);
+      expect((await retry).single.uuid, 'new');
+      expect(completions, ['device-b', 'device-a']);
+    },
+    timeout: const Timeout(Duration(seconds: 3)),
+  );
+
   test('BluetoothDevice.discoverGatt exposes discovered services', () async {
     final discoveredServices = <BluetoothService>[
       BluetoothService(
@@ -37,6 +108,91 @@ void main() {
     );
 
     expect(gatt.isValid, isTrue);
+  });
+
+  test(
+    'indexed lookups preserve aliases, duplicate order and validity',
+    () async {
+      const fullService = '0000180A-0000-1000-8000-00805F9B34FB';
+      const fullChar = '00002A29-0000-1000-8000-00805F9B34FB';
+      final platform = FakeQuickBluePlatform(
+        discoveredServices: [
+          BluetoothService(
+            deviceId: 'device-a',
+            uuid: '180a',
+            characteristics: ['2a29', '2a24'],
+          ),
+          BluetoothService(
+            deviceId: 'device-a',
+            uuid: fullService,
+            characteristics: [fullChar, '2a25'],
+          ),
+          BluetoothService(
+            deviceId: 'device-a',
+            uuid: 'other',
+            characteristics: ['2a29'],
+          ),
+        ],
+      );
+      addTearDown(platform.dispose);
+      final gatt = await platform.device('device-a').discoverGatt();
+      for (var pass = 0; pass < 2; pass++) {
+        expect(
+          gatt.characteristicInfo('2A24', service: fullService).uuid,
+          '2a24',
+        );
+        expect(gatt.characteristicInfo('2A25', service: '180a').uuid, '2a25');
+        expect(gatt.hasCharacteristic('2a25', service: 'other'), isFalse);
+        expect(
+          gatt.characteristicInfo(fullChar, service: 'other').uuid,
+          '2a29',
+        );
+        for (final service in [null, '180A']) {
+          expect(
+            () => gatt.characteristicInfo('2a29', service: service),
+            throwsA(
+              isA<QuickBlueException>()
+                  .having((e) => e.code, 'code', QuickBlueErrorCode.ambiguous)
+                  .having(
+                    (e) => e.details,
+                    'services',
+                    service == null
+                        ? '180a, $fullService, other'
+                        : '180a, $fullService',
+                  ),
+            ),
+          );
+        }
+      }
+      platform.handleGattServicesChanged('device-a');
+      expect(
+        () => gatt.hasCharacteristic('2a24', service: '180a'),
+        throwsA(
+          isA<QuickBlueException>().having(
+            (e) => e.code,
+            'code',
+            QuickBlueErrorCode.invalidState,
+          ),
+        ),
+      );
+    },
+  );
+
+  test('an opaque identifier cannot alias a normalized UUID key', () async {
+    const opaque = '{012345678901234567890123456789}';
+    final platform = FakeQuickBluePlatform(
+      discoveredServices: [
+        BluetoothService(
+          deviceId: 'device-a',
+          uuid: 'service',
+          characteristics: [opaque],
+        ),
+      ],
+    );
+    addTearDown(platform.dispose);
+    final gatt = await platform.device('device-a').discoverGatt();
+    expect(gatt.hasCharacteristic(opaque), isTrue);
+    expect(gatt.hasCharacteristic('{$opaque}'), isFalse);
   });
 
   test('service changes invalidate discovered GATT snapshots', () async {
