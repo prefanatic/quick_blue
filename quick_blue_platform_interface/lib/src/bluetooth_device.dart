@@ -7,7 +7,7 @@ import 'package:meta/meta.dart';
 import '../models.dart';
 import 'bluetooth_characteristic.dart';
 import 'bluetooth_gatt.dart';
-import 'characteristic_lifecycle.dart';
+import 'device_events.dart';
 import 'observability.dart';
 import 'operation_wait.dart';
 import 'quick_blue_platform.dart';
@@ -41,10 +41,12 @@ class BluetoothDevice {
 
   /// Connection state changes for this device.
   ///
-  /// The stream is filtered from the shared platform connection stream.
+  /// The default platform routes events directly to listeners for this device.
   Stream<BluetoothConnectionStateChange> get connectionStateStream {
-    return _platform.connectionStateStream.where(
-      (event) => event.deviceId == deviceId,
+    return eventsForDevice(
+      _platform.connectionStateStream,
+      deviceId,
+      (event) => event.deviceId,
     );
   }
 
@@ -53,8 +55,10 @@ class BluetoothDevice {
   /// Listen directly for progressive discovery updates, or use
   /// [discoverServices] to wait for completion.
   Stream<BluetoothService> get serviceDiscoveryStream {
-    return _platform.serviceDiscoveryStream.where(
-      (event) => event.deviceId == deviceId,
+    return eventsForDevice(
+      _platform.serviceDiscoveryStream,
+      deviceId,
+      (event) => event.deviceId,
     );
   }
 
@@ -72,9 +76,11 @@ class BluetoothDevice {
   ///
   /// Use [characteristic] for a service-scoped stream.
   Stream<BluetoothCharacteristicValue> get characteristicValueStream {
-    final values = _platform.characteristicValueStream;
-    if (values is DeviceValueStream) return values.forDevice(deviceId);
-    return values.where((event) => event.deviceId == deviceId);
+    return eventsForDevice(
+      _platform.characteristicValueStream,
+      deviceId,
+      (event) => event.deviceId,
+    );
   }
 
   /// Connects and waits for a connected state event.

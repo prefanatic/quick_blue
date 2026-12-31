@@ -4,7 +4,7 @@ title: "Connection lifetimes and retries"
 description: "Choose one-shot or subscription-owned connections and handle overlapping operations."
 tags: ["connections", "lifecycle"]
 
-sources: [{"id": "events", "resource": "../quick_blue_platform_interface/lib/src/quick_blue_platform.dart"}, {"id": "routes", "resource": "../quick_blue_platform_interface/test/connection_routes_test.dart"}, {"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/bluetooth_device.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/src/managed_connection_lifecycle.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/bluetooth_device_connection_test.dart"}, {"id": "source4", "resource": "../quick_blue/android/src/main/kotlin/com/example/quick_blue/AndroidGattBroker.kt"}, {"id": "linux-gatt", "resource": "../quick_blue_linux/lib/src/gatt_session.dart"}, {"id": "linux-gatt-tests", "resource": "../quick_blue_linux/test/gatt_session_test.dart"}]
+sources: [{"id": "events", "resource": "../quick_blue_platform_interface/lib/src/quick_blue_platform.dart"}, {"id": "device-routes", "resource": "../quick_blue_platform_interface/lib/src/device_events.dart"}, {"id": "fleet", "resource": "../quick_blue_platform_interface/test/fleet_streams_test.dart"}, {"id": "routes", "resource": "../quick_blue_platform_interface/test/connection_routes_test.dart"}, {"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/bluetooth_device.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/src/managed_connection_lifecycle.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/bluetooth_device_connection_test.dart"}, {"id": "source4", "resource": "../quick_blue/android/src/main/kotlin/com/example/quick_blue/AndroidGattBroker.kt"}, {"id": "linux-gatt", "resource": "../quick_blue_linux/lib/src/gatt_session.dart"}, {"id": "linux-gatt-tests", "resource": "../quick_blue_linux/test/gatt_session_test.dart"}]
 ---
 
 # Connection lifetimes and retries
@@ -17,9 +17,11 @@ client. Device connect/disconnect, discovery and MTU methods accept caller-local
 ownership. Disconnect when abandoning a timed-out connection; an immediate retry
 instead joins outstanding work.
 
-The default platform routes connection events to pending and managed
-operations for the matching device. The public platform stream still reports
-all devices. Each listener receives events in order. When multiple devices
+The default platform routes connection events to pending operations,
+managed connections and `device.connectionStateStream` listeners for the
+matching device. The public platform stream still reports all devices.
+Each listener receives events in order. Global and device listeners drain
+independent queues, so their callbacks may interleave. When multiple devices
 change state together, a connection can complete before a separate listener
 has drained its queue.
 
@@ -59,8 +61,11 @@ does not provide a portable reset for MTU negotiation.
 
 Service discoveries for one device coalesce. Disconnect cancels pending
 discovery for that device. Each pending operation owns its own event queue,
-so other devices' results do not pass through that queue. Public service and
-completion streams still broadcast callbacks even when no discovery is pending.
+so other devices' results do not pass through that queue. The default platform
+also routes `device.serviceDiscoveryStream` events by device. Platform service
+and completion streams still broadcast callbacks even when no discovery is
+pending. The [device stream benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/fleet.dart)
+measures local connection and service delivery with a varying listener count.
 The [discovery benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/service_discovery.dart)
 measures local callback processing with synthetic simultaneous discoveries.
 It does not measure Bluetooth radio performance or physical device capacity.

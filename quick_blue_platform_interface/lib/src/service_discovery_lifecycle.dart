@@ -6,6 +6,7 @@ import 'package:meta/meta.dart';
 import '../models.dart';
 import 'quick_blue_exception.dart';
 import 'cancellation_signal.dart';
+import 'device_events.dart';
 import 'service_discovery_event.dart';
 
 @internal
@@ -14,7 +15,7 @@ class ServiceDiscoveryLifecycleCoordinator {
 
   final Future<void> Function(String deviceId) startDiscovery;
 
-  final _serviceController = StreamController<BluetoothService>.broadcast();
+  final _serviceController = DeviceEventController<BluetoothService>();
   final _completeController = StreamController<String>.broadcast();
   final _pendingDiscoveries = <String, _ServiceDiscoveryOperation>{};
 
@@ -42,7 +43,7 @@ class ServiceDiscoveryLifecycleCoordinator {
     _pendingDiscoveries[deviceId]?.events.add(
       ServiceDiscoveredEvent(deviceId, service),
     );
-    _serviceController.add(service);
+    _serviceController.add(deviceId, service);
   }
 
   void handleComplete(String deviceId) {
