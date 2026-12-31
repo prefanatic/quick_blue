@@ -40,6 +40,8 @@
   after switching devices, disconnecting or restarting notifications.
 
 - Reduce native buffer allocation when Linux L2CAP writes span multiple packets.
+- Match connected Linux devices without formatting every service UUID.
+
 - Disable pub.dev publishing for all seven packages. Install from Git using
   the same revision for each package.
 
