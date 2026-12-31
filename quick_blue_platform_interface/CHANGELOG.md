@@ -1,6 +1,7 @@
 ## Unreleased
 
 - Index multi-UUID service-data filter snapshots on first use.
+- Route connection events to waiting operations by device.
 
 - Emit one error followed by done after terminal notification setup failure,
   without requiring consumer cancellation. Preserve pending-setup claim cleanup
