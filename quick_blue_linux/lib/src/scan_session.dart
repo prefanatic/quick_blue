@@ -140,6 +140,13 @@ class LinuxScanSession {
       return;
     }
 
+    final serviceData = device.serviceData.map(
+      (uuid, value) => MapEntry(formatUuid(uuid), Uint8List.fromList(value)),
+    );
+    if (!matchesServiceDataFilter(_activeScanServiceData, serviceData)) {
+      return;
+    }
+
     final manufacturerData = device.advertisedManufacturerData;
     final result = BlueScanResult(
       deviceId: device.address,
@@ -150,13 +157,8 @@ class LinuxScanSession {
       serviceUuids: device.uuids
           .map((uuid) => uuid.toString())
           .toList(growable: false),
-      serviceData: device.serviceData.map(
-        (uuid, value) => MapEntry(formatUuid(uuid), Uint8List.fromList(value)),
-      ),
+      serviceData: serviceData,
     );
-    if (!matchesServiceDataFilter(_activeScanServiceData, result.serviceData)) {
-      return;
-    }
     _scanResultController.add(result);
   }
 

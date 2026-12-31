@@ -70,6 +70,64 @@ void main() {
     },
   );
 
+  test(
+    'service-data misses skip result-only reads and later hits preserve all fields',
+    () async {
+      device.manufacturerData = {
+        const BlueZManufacturerId(1): [9, 8],
+      };
+      final id = BlueZUUID.short(0x180a);
+      await platform.startScan(
+        scanFilter: ScanFilter(
+          serviceData: {
+            '180a': Uint8List.fromList([7]),
+          },
+        ),
+      );
+      await listen();
+      device.serviceData = {
+        id: [8],
+      };
+      await change('ServiceData');
+      expect(results, isEmpty);
+      expect(device.uuidReads, 0);
+      expect(device.manufacturerReads, 0);
+
+      final bytes = [7, 6];
+      device.serviceData = {id: bytes};
+      await change('ServiceData');
+      bytes[0] = 0;
+      final result = results.single;
+      expect(result.serviceData, {
+        '0000180a-0000-1000-8000-00805f9b34fb': [7, 6],
+      });
+      expect(result.serviceUuids, ['0000180d-0000-1000-8000-00805f9b34fb']);
+      expect(result.manufacturerData, [9, 8]);
+      expect(result.name, 'alias');
+      expect(result.rssi, -60);
+    },
+  );
+
+  test(
+    'advertised UUID filter still applies with matching service data',
+    () async {
+      device.serviceData = {
+        BlueZUUID.short(0x180a): [1],
+      };
+      await platform.startScan(
+        scanFilter: ScanFilter(
+          serviceUuids: ['180f'],
+          serviceData: {'180a': Uint8List(0)},
+        ),
+      );
+      await listen();
+      expect(results, isEmpty);
+      device.uuids = [BlueZUUID.short(0x180f)];
+      await change('UUIDs');
+      expect(results, hasLength(1));
+    },
+  );
+
   test('default and common native options are preserved', () async {
     await platform.startScan();
     expect(adapter.filter['uuids'], isNull);
@@ -547,12 +605,29 @@ class _Device implements BlueZDevice {
   int rssi = -60;
   @override
   int txPower = 0;
+  int uuidReads = 0;
+  List<BlueZUUID> _uuids = [BlueZUUID.short(0x180d)];
   @override
-  List<BlueZUUID> uuids = [BlueZUUID.short(0x180d)];
+  List<BlueZUUID> get uuids {
+    uuidReads++;
+    return _uuids;
+  }
+
+  set uuids(List<BlueZUUID> value) => _uuids = value;
+
   @override
   Map<BlueZUUID, List<int>> serviceData = {};
+  int manufacturerReads = 0;
+  Map<BlueZManufacturerId, List<int>> _manufacturerData = {};
   @override
-  Map<BlueZManufacturerId, List<int>> manufacturerData = {};
+  Map<BlueZManufacturerId, List<int>> get manufacturerData {
+    manufacturerReads++;
+    return _manufacturerData;
+  }
+
+  set manufacturerData(Map<BlueZManufacturerId, List<int>> value) =>
+      _manufacturerData = value;
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
