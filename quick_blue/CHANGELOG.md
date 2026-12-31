@@ -68,6 +68,9 @@
   Resume writes from `peripheralIsReady(toSendWriteWithoutResponse:)` and reject
   affected unsent writes on disconnect, engine detach, or service invalidation.
 
+- Update individual BLE explorer rows on repeat advertisements, avoiding
+  full-page rebuilds for changes to offscreen devices.
+
 - Drop older Flutter support: require stable Flutter 3.47.7 (bundled Dart
   3.13.5), pin primary and fresh-resolution minimum-toolchain CI to that release,
   and document SDK migration. Retain standalone Dart 3.13 acceptance, the

@@ -14,6 +14,22 @@ root `flutter pub get`. It provides scan controls, device selection, service
 inspection and characteristic interaction; its controller is a concrete lifecycle
 reference, not a requirement to copy its UI into your app.
 
+## Scan row updates
+
+The explorer keeps devices in first-seen order. Repeated advertisements update
+the stored result and the corresponding row. A device first scrolled into view
+uses its latest merged result. New devices, selected-device name changes and
+the scan countdown still refresh the page. Row listeners are created on demand
+and cleared on the next scan or controller shutdown.
+
+From `quick_blue/example`, run
+`flutter test benchmark/scan_rows_test.dart --reporter expanded` to compare
+visible and offscreen updates with 100 and 10,000 synthetic devices. Each case
+reports tile builds across 30 updates and median wall time per update including
+two widget pumps, after five warm-ups. This measures debug Flutter widget work
+with a fake platform. Release frame times and BLE throughput require separate
+device measurements.
+
 ## Explorer connection ownership
 
 Repeated starts share one explorer scan. Stopping or shutting down during startup
