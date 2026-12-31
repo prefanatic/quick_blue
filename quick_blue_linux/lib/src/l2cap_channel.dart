@@ -458,17 +458,23 @@ class L2capChannel {
       return true;
     }
 
-    final ptr = _allocator<ffi.Uint8>(frame.data.length);
+    // A delayed retry releases this buffer. Stage only the next send so
+    // backpressure never requires recopying already-sent bytes.
+    var offset = frame.offset;
+    final capacity = nextChunkLength(
+      remaining: frame.data.length - offset,
+      chunkLimit: _peerTransmitMtu,
+    );
+    final ptr = _allocator<ffi.Uint8>(capacity);
     try {
-      ptr.asTypedList(frame.data.length).setAll(0, frame.data);
-      var offset = frame.offset;
+      final chunk = ptr.asTypedList(capacity);
+      final chunkPtr = ptr.cast<ffi.Void>();
       while (offset < frame.data.length) {
-        final chunkPtr = (ptr + offset).cast<ffi.Void>();
-        final remaining = frame.data.length - offset;
         final chunkLength = nextChunkLength(
-          remaining: remaining,
-          chunkLimit: _peerTransmitMtu,
+          remaining: frame.data.length - offset,
+          chunkLimit: capacity,
         );
+        chunk.setRange(0, chunkLength, frame.data, offset);
         while (true) {
           final written = libc.send(_fd!, chunkPtr, chunkLength, 0);
           if (written > 0) {

@@ -108,6 +108,15 @@ The Swift harness verifies that a nil channel with an open error delivers the
 failure to Dart and permits cleanup. Fake-messenger tests cover the Dart
 lifecycle. Physical Apple L2CAP behavior remains unverified.[^source6][^regressions][^native]
 
+## Linux write buffering
+
+Linux keeps a Dart copy of each queued frame. With a negotiated transmit MTU,
+the native send buffer holds at most one chunk. A delayed retry releases that
+buffer and resumes at the first unsent byte. Without a known MTU, Linux still
+offers the entire unsent remainder in one call.[^source4]
+
+[^source4]: Linux channel write queue and native buffer ownership.
+
 ## Linux gotcha
 
 Linux reports `supportsL2capSockets: true` unconditionally; it does not probe

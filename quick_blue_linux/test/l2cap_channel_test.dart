@@ -15,10 +15,13 @@ import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart
 import 'harness/scripted_native.dart';
 
 const deadline = Duration(seconds: 2);
-Future<void> until(bool Function() predicate) async {
+Future<void> until(
+  bool Function() predicate, {
+  Duration timeout = deadline,
+}) async {
   final watch = Stopwatch()..start();
   while (!predicate()) {
-    if (watch.elapsed > deadline) {
+    if (watch.elapsed > timeout) {
       throw TimeoutException('Observation deadline');
     }
     await Future<void>.delayed(const Duration(milliseconds: 2));
@@ -164,6 +167,63 @@ void main() {
       }
     });
   }
+  for (final stalls in [0, 63]) {
+    test('native write staging with $stalls stalls', () async {
+      const mtu = 256;
+      native.mtu = mtu;
+      native.sendResults = [
+        for (var i = 0; i < stalls; i++) ...[(mtu, 0), (-1, L2capErrno.eagain)],
+      ];
+      final payload = Uint8List.fromList(
+        List.generate(64 * mtu, (i) => i % 251),
+      );
+      final socket = await channel().open();
+      final before = allocator.allocatedBytes;
+      final watch = Stopwatch()..start();
+      try {
+        socket.sink.add(payload);
+        await until(
+          () => native.sent.length == payload.length,
+          timeout: const Duration(seconds: 10),
+        );
+        watch.stop();
+        expect(native.sent, orderedEquals(payload));
+        expect(native.sendCalls, 64 + stalls);
+        final staging = allocator.allocatedBytes - before;
+        print(
+          jsonEncode({
+            'stalls': stalls,
+            'stagingBytes': staging,
+            'elapsedUs': watch.elapsedMicroseconds,
+          }),
+        );
+        expect(staging, (stalls + 1) * mtu);
+      } finally {
+        socket.sink.close();
+        balanced();
+      }
+    });
+  }
+  test('partial send then stall and reset releases write storage', () async {
+    native.sendResults = [
+      (7, 0),
+      (-1, L2capErrno.eagain),
+      (-1, L2capErrno.econnreset),
+    ];
+    final socket = await channel().open();
+    final before = allocator.allocatedBytes;
+    final payload = Uint8List.fromList(List.generate(67, (i) => i));
+    try {
+      socket.sink.add(payload);
+      await until(() => native.closeCalls == 1);
+      expect(native.sent, orderedEquals(payload.take(7)));
+      // The last attempt needs only the unsent tail.
+      expect(allocator.allocatedBytes - before, native.mtu + 60);
+      balanced();
+    } finally {
+      socket.sink.close();
+    }
+  });
   for (final error in [
     111,
     L2capErrno.einval,

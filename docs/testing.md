@@ -376,6 +376,11 @@ The `Libc`/`LibBluetooth` wrappers supply scripted calls. The counting
 allocator delegates to real zeroed allocations; fd counts describe fake ownership,
 not kernel descriptors.
 
+The `native write staging` cases count requested native bytes after open for a
+16 KiB write with a 256-byte MTU, both uninterrupted and with 63 scripted
+EAGAIN stalls. They check exact bytes and send counts. These counts exclude
+the Dart queue and do not measure RSS or Bluetooth throughput.
+
 The [parent watchdog](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/l2cap_harness_test.dart) launches
 separate Dart processes for persistent first-chunk EINVAL, send/recv EINTR,
 always-readable receive and zero-byte send. It waits at most 60 seconds for compilation and the

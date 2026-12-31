@@ -38,6 +38,7 @@
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 
+- Reduce native buffer allocation when Linux L2CAP writes span multiple packets.
 - Disable pub.dev publishing for all seven packages. Install from Git using
   the same revision for each package.
 
