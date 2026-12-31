@@ -269,10 +269,20 @@ peripheral command. Missing Bluetooth on a supported smoke target must fail.
 
 The smoke test skips unsupported platforms and an empty candidate set (even with
 explicit target inputs). With candidates, exhausted flows fail for an explicit
-target (device/name/profile/service expectations or write request), but skip for
-untargeted discovery. See `quick_blue/example/integration_test/ble_smoke_test.dart`
-lines 80–127 and 184–199 for exact target criteria.
+target (device, name, profile, service, advertisement expectations or write
+request), but skip for untargeted discovery. The iOS multi-engine test releases
+its scan when the requested peripheral appears or its 15-second deadline expires.
+The GATT disconnect stress race accepts typed cancellation or disconnect failures.
+Other read or notification setup errors fail the run even if a later cycle could
+succeed. See `quick_blue/example/test/src/integration_contracts_test.dart` for
+hardware-free checks of these rules.
 A skip is not verification; inspect executed scenarios, not just the exit code.
+
+For the iOS handoff test, copy the device UUID exactly as iOS reports it.
+Use a peripheral that periodically sends a fixed notification and replace
+`A501` with its payload in hex. After foreground disconnect and service
+discovery, the secondary engine listens for ten seconds without reading
+or enabling notifications again. The first value must match.
 
 Physical-device multi-engine recipes (replace placeholders):
 
@@ -282,7 +292,8 @@ flutter test integration_test/android_multi_engine_test.dart -d ANDROID_DEVICE \
 flutter test integration_test/ios_multi_engine_test.dart -d IOS_DEVICE \
   --dart-define=QUICK_BLUE_MULTI_ENGINE_DEVICE_ID='DEVICE_UUID' \
   --dart-define=QUICK_BLUE_MULTI_ENGINE_SERVICE_UUID='SERVICE_UUID' \
-  --dart-define=QUICK_BLUE_MULTI_ENGINE_CHARACTERISTIC_UUID='CHARACTERISTIC_UUID'
+  --dart-define=QUICK_BLUE_MULTI_ENGINE_CHARACTERISTIC_UUID='CHARACTERISTIC_UUID' \
+  --dart-define=QUICK_BLUE_MULTI_ENGINE_NOTIFICATION_HEX='A501'
 ```
 
 For the advertisement-only recipe and switching, stress and benchmark

@@ -66,6 +66,7 @@ class BleExplorerController extends ChangeNotifier {
   bool _disconnecting = false;
   bool _acceptConnectionEvents = false;
   var _connectionAttempt = 0;
+  var _scanRevision = 0;
   var _selectionRevision = 0;
 
   BlueBluetoothState bluetoothState = BlueBluetoothState.unknown;
@@ -171,11 +172,13 @@ class BleExplorerController extends ChangeNotifier {
   }
 
   Future<void> startScan() async {
-    if (scanning) {
+    if (_disposed || scanning) {
       return;
     }
 
+    final revision = ++_scanRevision;
     await _cancelScanSubscription();
+    if (_disposed || revision != _scanRevision) return;
     _scanTimer?.cancel();
     final scanFilter = _scanConfiguration.scanFilter();
     late final ScanOptions scanOptions;
@@ -201,6 +204,7 @@ class BleExplorerController extends ChangeNotifier {
         _log('Scan options: $scanOptions.', BleEventSeverity.info);
       }
     });
+    if (_disposed || revision != _scanRevision) return;
     _startScanCountdown();
 
     _scanSubscription =
@@ -215,7 +219,10 @@ class BleExplorerController extends ChangeNotifier {
               latest: result,
             );
             if (firstSeen) {
-              _log('Found ${_deviceLabel(result)}.', BleEventSeverity.info);
+              _log(
+                'Found ${deviceTitle(result.deviceId)}.',
+                BleEventSeverity.info,
+              );
             }
           }),
           onError: (Object error) {
@@ -235,12 +242,14 @@ class BleExplorerController extends ChangeNotifier {
   }
 
   Future<void> stopScan({String statusMessage = 'Scan stopped.'}) async {
+    final revision = ++_scanRevision;
     if (!scanning && _scanSubscription == null) {
       return;
     }
 
     _scanTimer?.cancel();
     await _cancelScanSubscription();
+    if (revision != _scanRevision) return;
     _mutate(() {
       scanning = false;
       scanRemaining = Duration.zero;
@@ -933,28 +942,23 @@ class BleExplorerController extends ChangeNotifier {
     try {
       _bluetoothStateSubscription = QuickBlue.bluetoothStateStream.listen(
         _handleBluetoothState,
-        onError: (Object error) {
-          _setError('Bluetooth state failed', error);
-          _mutate(() {
-            bluetoothState = BlueBluetoothState.unknown;
-            bluetoothAvailable = false;
-            availabilityChecked = true;
-            status = 'Bluetooth state unavailable.';
-          });
-          _completeInitialBluetoothCheck();
-        },
+        onError: _handleBluetoothError,
         onDone: _completeInitialBluetoothCheck,
       );
     } catch (error) {
-      _setError('Bluetooth state failed', error);
-      _mutate(() {
-        bluetoothState = BlueBluetoothState.unknown;
-        bluetoothAvailable = false;
-        availabilityChecked = true;
-        status = 'Bluetooth state unavailable.';
-      });
-      _completeInitialBluetoothCheck();
+      _handleBluetoothError(error);
     }
+  }
+
+  void _handleBluetoothError(Object error) {
+    _setError('Bluetooth state failed', error);
+    _mutate(() {
+      bluetoothState = BlueBluetoothState.unknown;
+      bluetoothAvailable = false;
+      availabilityChecked = true;
+      status = 'Bluetooth state unavailable.';
+    });
+    _completeInitialBluetoothCheck();
   }
 
   void _handleBluetoothState(BlueBluetoothState state) {
@@ -977,20 +981,13 @@ class BleExplorerController extends ChangeNotifier {
     _completeInitialBluetoothCheck();
 
     if (shouldStopScan) {
-      stopScan(
-        statusMessage: 'Scan stopped because ${_bluetoothStateReason(state)}.',
-      ).catchError((Object error, StackTrace stackTrace) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stackTrace,
-            library: 'quick_blue_example',
-            context: ErrorDescription(
-              'while stopping scan after Bluetooth state changed',
-            ),
-          ),
-        );
-      });
+      _reportCancelError(
+        'while stopping scan after Bluetooth state changed',
+        stopScan(
+          statusMessage:
+              'Scan stopped because ${_bluetoothStateReason(state)}.',
+        ),
+      );
     }
   }
 
@@ -1029,19 +1026,10 @@ class BleExplorerController extends ChangeNotifier {
       final nextRemaining = scanRemaining - const Duration(seconds: 1);
       if (nextRemaining <= Duration.zero) {
         timer.cancel();
-        stopScan(statusMessage: 'Scan completed.').catchError((
-          Object error,
-          StackTrace stackTrace,
-        ) {
-          FlutterError.reportError(
-            FlutterErrorDetails(
-              exception: error,
-              stack: stackTrace,
-              library: 'quick_blue_example',
-              context: ErrorDescription('while stopping timed BLE scan'),
-            ),
-          );
-        });
+        _reportCancelError(
+          'while stopping timed BLE scan',
+          stopScan(statusMessage: 'Scan completed.'),
+        );
         return;
       }
 
@@ -1057,11 +1045,6 @@ class BleExplorerController extends ChangeNotifier {
       status = '$label.';
       _log(message!, BleEventSeverity.error);
     });
-  }
-
-  String _deviceLabel(BlueScanResult result) {
-    final name = result.name.trim();
-    return name.isEmpty ? result.deviceId : name;
   }
 
   void _log(String text, BleEventSeverity severity) {

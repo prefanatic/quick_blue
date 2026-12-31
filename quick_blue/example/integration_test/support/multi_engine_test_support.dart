@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:quick_blue/quick_blue.dart';
 import 'package:quick_blue_example/multi_engine_worker.dart';
 
+import 'ble_test_support.dart';
+
 const _controlChannel = MethodChannel(
   'quick_blue.example/multi_engine_control',
 );
@@ -19,7 +21,7 @@ Future<void> runMultiEngineConnectionScenario({
     );
   }
   expect(multiEngineWorkerEntrypointReference, isA<Function>());
-  if (!await _waitForBluetooth()) {
+  if (!await waitForBluetooth()) {
     fail('Bluetooth is unavailable or permission was denied.');
   }
   await preparePrimaryConnection?.call();
@@ -91,15 +93,6 @@ Future<void> _expectPrimaryConnectionUsable(
     const Duration(seconds: 15),
   );
   expect(services, isNotEmpty);
-}
-
-Future<bool> _waitForBluetooth() async {
-  final deadline = DateTime.now().add(const Duration(seconds: 8));
-  do {
-    if (await QuickBlue.isBluetoothAvailable()) return true;
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-  } while (DateTime.now().isBefore(deadline));
-  return false;
 }
 
 Future<T?> callMultiEngineWorker<T>(

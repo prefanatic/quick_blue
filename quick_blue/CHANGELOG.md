@@ -11,7 +11,8 @@
 
 - Validate requested notification modes on web even for active subscriptions.
   Limit browser hardware write approval to one selection and its unchanged
-  profile.
+  profile. Fix example scan, device switching and controls, smoke-test
+  expectations, disconnect race checks and native runner targets.
 
 - On Android, surface discovery failures, retire stalled GATT queues and isolate
   detached clients. Restore notification state on failure, handle batched scans
