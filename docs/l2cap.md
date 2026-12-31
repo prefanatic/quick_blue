@@ -120,7 +120,12 @@ pending connection. Receive polling yields after 64 reads. If the last read
 returned data, a zero-delay timer continues the burst. A 20 ms poll starts
 at most 16 batches (1,024 reads), including continuations. The periodic
 timer skips a pending continuation and closing the socket cancels it.
-Interrupted final reads and EAGAIN wait for the next poll. The channel reports
+Interrupted final reads and EAGAIN wait for the next poll. With no listeners
+or any paused subscription, the socket falls back to one batch per poll.
+This keeps EOF and error detection active. A paused subscriber still buffers
+events and limits the rate for its peers. Cancel unused subscriptions and
+close the socket when finished. Async callbacks that do not pause their
+subscription cannot signal backpressure. The channel reports
 an error and closes after eight consecutive interrupted receives or eight
 unsuccessful send attempts involving interruptions, first-chunk EINVAL or
 zero-byte writes. EAGAIN still defers the write until a later poll.

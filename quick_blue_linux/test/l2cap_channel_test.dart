@@ -263,6 +263,56 @@ void main() {
       await subscription.cancel().timeout(deadline);
     }
   });
+  test(
+    'a paused listener keeps periodic polling and receives buffered events on resume',
+    () async {
+      native.recvResults = [...List.filled(129, (1, 0)), (0, 0)];
+      final socket = await openTrackingContinuations();
+      expect(socket.stream.isBroadcast, isTrue);
+      final events = <BleL2CapSocketEvent>[];
+      final done = Completer<void>();
+      late StreamSubscription<BleL2CapSocketEvent> slow;
+      slow = socket.stream.listen((event) {
+        events.add(event);
+        if (events.length == 1) slow.pause();
+      }, onDone: done.complete);
+      try {
+        final peer = await socket.stream.toList().timeout(deadline);
+        expect(polls, 3);
+        expect(events, hasLength(1));
+        expect(peer.whereType<BleL2CapSocketEventData>(), hasLength(129));
+        expect(peer.last, isA<BleL2CapSocketEventClosed>());
+        slow.resume();
+        await done.future.timeout(deadline);
+        expect(events, orderedEquals(peer));
+        expect(await socket.stream.toList().timeout(deadline), isEmpty);
+        balanced();
+      } finally {
+        socket.sink.close();
+        await slow.cancel();
+      }
+    },
+  );
+
+  test(
+    'cancelling a paused listener restores burst delivery to peers',
+    () async {
+      native.recvResults = [...List.filled(129, (1, 0)), (0, 0)];
+      final socket = await openTrackingContinuations();
+      final paused = socket.stream.listen((_) {})..pause();
+      final peer = socket.stream.toList();
+      await paused.cancel();
+      try {
+        final events = await peer.timeout(deadline);
+        expect(events.whereType<BleL2CapSocketEventData>(), hasLength(129));
+        expect(continuations, hasLength(2));
+        balanced();
+      } finally {
+        socket.sink.close();
+      }
+    },
+  );
+
   test('closing on first delivery cancels the queued receive batch', () async {
     native.persistentRecv = (1, 0);
     final socket = await openTrackingContinuations();
