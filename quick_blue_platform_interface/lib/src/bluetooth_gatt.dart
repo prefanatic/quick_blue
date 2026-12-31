@@ -91,18 +91,7 @@ class BluetoothGatt {
   /// characteristic still returns `true`. Providing a service UUID resolves
   /// ambiguity only when that service contains one matching characteristic.
   bool hasCharacteristic(String characteristic, {String? service}) {
-    try {
-      _resolveCharacteristic(characteristic, service: service);
-      return true;
-    } on QuickBlueException catch (error) {
-      if (error.code == QuickBlueErrorCode.notFound) {
-        return false;
-      }
-      if (error.code == QuickBlueErrorCode.ambiguous) {
-        return true;
-      }
-      rethrow;
-    }
+    return _findMatches(characteristic, service, firstOnly: true).isNotEmpty;
   }
 
   // Store only integer fingerprints, never normalized strings or result lists.
@@ -119,24 +108,42 @@ class BluetoothGatt {
 
   List<_BluetoothGattCharacteristic> _findMatches(
     String characteristic,
-    String? service,
-  ) {
-    // Keep a one-shot lookup allocation-light, especially for large snapshots.
-    if (!_searched) {
-      _searched = true;
-      return [
-        for (final group in services)
-          if (service == null || matchesBluetoothUuid(group.uuid, service))
-            for (final info in group.characteristicDetails)
-              if (matchesBluetoothUuid(info.uuid, characteristic))
-                _BluetoothGattCharacteristic(
-                  service: group,
-                  characteristic: info,
-                ),
-      ];
+    String? service, {
+    bool firstOnly = false,
+  }) {
+    if (!isValid) {
+      throw QuickBlueException(
+        code: QuickBlueErrorCode.invalidState,
+        operation: 'resolveCharacteristic',
+        deviceId: deviceId,
+        serviceId: service,
+        characteristicId: characteristic,
+        message:
+            'The discovered GATT snapshot for Bluetooth device $deviceId is '
+            'invalid because its service database changed. Rediscover services '
+            'before resolving characteristics.',
+      );
     }
 
     final matches = <_BluetoothGattCharacteristic>[];
+    // Keep one-shot lookups allocation-light, especially for large snapshots.
+    if (!_searched) {
+      _searched = true;
+      for (final group in services) {
+        if (service != null && !matchesBluetoothUuid(group.uuid, service)) {
+          continue;
+        }
+        for (final info in group.characteristicDetails) {
+          if (!matchesBluetoothUuid(info.uuid, characteristic)) continue;
+          matches.add(
+            _BluetoothGattCharacteristic(service: group, characteristic: info),
+          );
+          if (firstOnly) return matches;
+        }
+      }
+      return matches;
+    }
+
     final serviceHash = service == null ? null : _uuidHash(service);
     final characteristicHash = _uuidHash(characteristic);
     for (var i = 0; i < services.length; i++) {
@@ -161,6 +168,7 @@ class BluetoothGatt {
               characteristic: details[j],
             ),
           );
+          if (firstOnly) return matches;
         }
       }
     }
@@ -171,19 +179,6 @@ class BluetoothGatt {
     String characteristic, {
     String? service,
   }) {
-    if (!isValid) {
-      throw QuickBlueException(
-        code: QuickBlueErrorCode.invalidState,
-        operation: 'resolveCharacteristic',
-        deviceId: deviceId,
-        serviceId: service,
-        characteristicId: characteristic,
-        message:
-            'The discovered GATT snapshot for Bluetooth device $deviceId is '
-            'invalid because its service database changed. Rediscover services '
-            'before resolving characteristics.',
-      );
-    }
     final matches = _findMatches(characteristic, service);
 
     if (matches.isEmpty) {
