@@ -2,6 +2,7 @@
 
 - Match connected Linux devices without formatting every service UUID.
 - Skip the Linux GATT service list traversal on resolution before discovery.
+- Format Linux scan and GATT UUIDs directly from BlueZ bytes.
 
 - Map BlueZ authorization failures into cross-platform security recovery.
 - Compare BlueZ service UUIDs directly against per-scan filters.
