@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:bluez/bluez.dart';
 
 String canonicalizeUuid(String uuid) {
@@ -19,7 +21,27 @@ String bluezUuidToCanonical(BlueZUUID uuid) {
 }
 
 String formatUuid(BlueZUUID uuid) {
-  return canonicalToDashed(bluezUuidToCanonical(uuid));
+  // Custom UUIDs can override toString. Keep their original text semantics.
+  if (uuid.runtimeType != BlueZUUID || uuid.value.length != 16) {
+    return canonicalToDashed(bluezUuidToCanonical(uuid));
+  }
+
+  const hex = '0123456789abcdef';
+  final codes = Uint8List(36);
+  var offset = 0;
+  for (var i = 0; i < 16; i++) {
+    final byte = uuid.value[i];
+    // BlueZ exposes a mutable list and does not validate individual bytes.
+    if (byte < 0 || byte > 255) {
+      return canonicalToDashed(bluezUuidToCanonical(uuid));
+    }
+    if (i == 4 || i == 6 || i == 8 || i == 10) {
+      codes[offset++] = 0x2d;
+    }
+    codes[offset++] = hex.codeUnitAt(byte >> 4);
+    codes[offset++] = hex.codeUnitAt(byte & 15);
+  }
+  return String.fromCharCodes(codes);
 }
 
 String canonicalToDashed(String canonical) {

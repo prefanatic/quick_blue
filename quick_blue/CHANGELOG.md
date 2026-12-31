@@ -2,6 +2,7 @@
 
 - Decode Linux manufacturer data at most once per scan update and skip it for weak signals below the RSSI threshold.
 - Skip the Linux GATT service list traversal on resolution before discovery.
+- Format Linux scan and GATT UUIDs directly from BlueZ bytes.
 
 - Drain Android L2CAP writes on local close with a 15-second deadline.
   Retire stale discovery callbacks and drop unusable notification claims after failed rollback.

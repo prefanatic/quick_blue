@@ -22,7 +22,9 @@ On Linux, BlueZ may report `ServicesResolved` before the first discovery.
 The plugin records this state without walking the service list. Discovery
 records a fingerprint of the services and characteristics. Subsequent
 resolved events compare against it until invalidation or disconnect.
-Losing resolution still invalidates cached characteristics.
+Losing resolution still invalidates cached characteristics. The Linux plugin
+formats service and characteristic UUIDs directly from BlueZ bytes in lowercase
+dashed form. It reads the current bytes each time it builds the fingerprint.
 
 Dart fragments below assume a connected `device`, real UUIDs, and `quick_blue.dart`
 imported. Inspect `BluetoothService.characteristicDetails` for read/write/subscribe
