@@ -5,7 +5,6 @@ import 'package:meta/meta.dart';
 import '../models.dart';
 import 'observability.dart';
 import 'quick_blue_exception.dart';
-import 'scan_filter.dart';
 
 @internal
 class ScanLifecycleCoordinator {
@@ -104,7 +103,7 @@ class ScanLifecycleCoordinator {
 
     final serviceData = configuration.serviceData;
     if (serviceData != null &&
-        !matchesServiceDataFilter(serviceData, result.serviceData)) {
+        !BlueScanResult.matchesServiceData(result, serviceData)) {
       return false;
     }
 
