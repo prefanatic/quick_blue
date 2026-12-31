@@ -86,7 +86,8 @@ await subscription.cancel();
 - After link loss, delays grow up to `maxDelay`. `maxAttempts` resets after each
   successful reconnect; `null` means retry until stopped.
 - Exhaustion emits the final error and closes the stream.
-- Cancellation or `device.disconnect()` stops retries and detaches this client.
+- Cancellation or `device.disconnect()` cancels the active backoff timer,
+  stops retries and detaches this client.
 - Only one managed connection owns a device per engine. Do not mix it with
   manual `connect()` calls for that device.
 
@@ -112,9 +113,23 @@ subclasses remain available. Raw native connection exceptions are wrapped with
 `connectionFailed`, retaining the original exception in `details` and preserving
 the Dart throw stack. Unknown causes do not acquire a reason from their text.
 
+Concurrent security failures on one device share a recovery attempt. If a
+platform recovery hook throws synchronously, callers receive that error and
+a later operation can start a new attempt.
+
 [^source4]: Android GATT broker disconnect reconciliation.
 
 ## Linux client shutdown
+
+When BlueZ removes a device, Linux evicts its cache entry even if a different
+adapter owns a connection to the same remote address. A removed owner stays
+available only for lease cleanup. Discovery cannot restore it to the cache
+during detach. With no selected adapter, a cache miss follows the same last
+matching endpoint order as a connected-device refresh.
+
+If discovery or a characteristic operation needs to open a Linux connection,
+it acquires this client's lease through `connect()`. Disconnect when finished.
+Accessing an already connected system device does not itself claim the link.
 
 The [headless operator CLI](quickstart.md#headless-linux-operator-workflow) uses built-in
 connect/discovery deadlines and a Ctrl-C cancellation token, cancels scans and

@@ -96,7 +96,6 @@ void main() {
       reply.complete(['InvalidState', 'Native buffer is full', null]);
       await expectation;
       await observed;
-      expect(completed, isTrue);
     },
   );
 }

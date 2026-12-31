@@ -54,10 +54,7 @@ void main() {
   // Regressions for the discovery and late-setup gaps characterized on master.
   test('cleared discovery cannot complete in a replacement lifetime', () async {
     f.device.servicesResolved = false;
-    var oldCompleted = false;
-    final old = f.session.discoverServices(f.device).then((_) {
-      oldCompleted = true;
-    });
+    final old = f.session.discoverServices(f.device);
     final cancelled = expectLater(
       old,
       throwsA(
@@ -71,7 +68,6 @@ void main() {
     expect(f.device.properties.hasListener, isTrue);
     await f.session.clearDevice(f.device.address);
     await cancelled;
-    expect(oldCompleted, isFalse);
     expect(f.device.properties.hasListener, isFalse);
 
     // A replacement BlueZ object at the same address represents reconnect.
@@ -79,7 +75,6 @@ void main() {
     addTearDown(replacement.properties.close);
     await f.session.discoverServices(replacement);
     expect(f.completions, [f.device.address]);
-    expect(oldCompleted, isFalse);
     f.device.servicesResolved = true;
     f.device.properties.add(['ServicesResolved']);
     await pumpEventQueue();
@@ -302,7 +297,7 @@ void main() {
   test('Linux invalidation rejects bound handles before native IO', () async {
     final platform = QuickBlueLinux.withClient(
       _Client(f.device),
-      connectionLease: _Lease(),
+      connectionLease: adapter_fake.Lease(),
     );
     await platform.connect(f.device.address);
     final snapshot = await platform.device(f.device.address).discoverGatt();
@@ -346,7 +341,7 @@ void main() {
     () async {
       final platform = QuickBlueLinux.withClient(
         _Client(f.device),
-        connectionLease: _Lease(),
+        connectionLease: adapter_fake.Lease(),
       );
       await platform.connect(f.device.address);
       final snapshot = await platform.device(f.device.address).discoverGatt();
@@ -701,7 +696,7 @@ void main() {
       final client = _Client(f.device);
       final platform = QuickBlueLinux.withClient(
         client,
-        connectionLease: _Lease(),
+        connectionLease: adapter_fake.Lease(),
       );
       final services = <String>[];
       platform.onServiceDiscovered = (_, service, _) => services.add(service);
@@ -906,12 +901,4 @@ class _Client implements BlueZClient {
   Stream<BlueZDevice> get deviceRemoved => const Stream.empty();
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _Lease implements QuickBlueLinuxConnectionLease {
-  @override
-  Future<void> attach(String deviceId) async {}
-  @override
-  Future<void> detach(String deviceId, Future<void> Function() onLastClient) =>
-      onLastClient();
 }

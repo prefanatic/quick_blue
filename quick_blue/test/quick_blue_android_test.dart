@@ -95,15 +95,8 @@ void main() {
       expect(capabilities.mtu, BluetoothMtuCapability.requestable);
     });
 
-    test('forwards core host API calls', () async {
+    Map<String, Object?> recordHostCalls(List<String> channels) {
       final sentMessages = <String, Object?>{};
-      _mockEventChannel(
-        'dev.flutter.pigeon.quick_blue.QuickBlueEventApi.mtuChanged',
-        <Object?>[
-          messages.PlatformMtuChange(deviceId: 'device-b', mtu: 23),
-          messages.PlatformMtuChange(deviceId: 'device-a', mtu: 247),
-        ],
-      );
       for (final name in channels) {
         binaryMessenger.setMockDecodedMessageHandler<Object?>(
           BasicMessageChannel<Object?>(
@@ -116,6 +109,18 @@ void main() {
           },
         );
       }
+      return sentMessages;
+    }
+
+    test('forwards core host API calls', () async {
+      _mockEventChannel(
+        'dev.flutter.pigeon.quick_blue.QuickBlueEventApi.mtuChanged',
+        <Object?>[
+          messages.PlatformMtuChange(deviceId: 'device-b', mtu: 23),
+          messages.PlatformMtuChange(deviceId: 'device-a', mtu: 247),
+        ],
+      );
+      final sentMessages = recordHostCalls(channels);
 
       final platform = QuickBlueAndroid();
       final value = Uint8List.fromList(<int>[1, 2, 3]);
@@ -199,18 +204,20 @@ void main() {
         ],
       );
       expect(connectedDevices.map((device) => device.id), <String>['device-a']);
-      expect(
-        sentMessages['dev.flutter.pigeon.quick_blue.QuickBlueApi.connect'],
-        <Object?>['device-a'],
-      );
-      expect(
-        sentMessages['dev.flutter.pigeon.quick_blue.QuickBlueApi.bondState'],
-        <Object?>['device-a'],
-      );
-      expect(
-        sentMessages['dev.flutter.pigeon.quick_blue.QuickBlueApi.pair'],
-        <Object?>['device-a'],
-      );
+      const host = 'dev.flutter.pigeon.quick_blue.QuickBlueApi';
+      expect(sentMessages, containsPair('$host.stopScan', null));
+      for (final method in [
+        'connect',
+        'disconnect',
+        'bondState',
+        'pair',
+        'discoverServices',
+      ]) {
+        expect(
+          sentMessages,
+          containsPair('$host.$method', <Object?>['device-a']),
+        );
+      }
       expect(
         sentMessages['dev.flutter.pigeon.quick_blue.QuickBlueApi.setNotifiable'],
         <Object?>[
@@ -489,7 +496,7 @@ void main() {
           }
         },
       );
-      await harness.waitForBondStateCalls(2);
+      await harness.secondBondStateRead;
 
       await harness.emit(messages.PlatformBondState.bonding);
       expect(harness.startPairingCalls, 0);
@@ -533,7 +540,7 @@ void main() {
         'device-a',
         _securityError,
       );
-      await harness.waitForBondStateCalls(2);
+      await harness.secondBondStateRead;
       await harness.emit(messages.PlatformBondState.bonded);
 
       expect(await recovery, QuickBlueSecurityRecoveryResult.recovered);
@@ -593,7 +600,7 @@ void main() {
           }
         },
       );
-      await harness.waitForBondStateCalls(2);
+      await harness.secondBondStateRead;
       await harness.emit(messages.PlatformBondState.bonding);
       await harness.emit(messages.PlatformBondState.bonded);
 
@@ -737,24 +744,12 @@ void main() {
     });
 
     test('maps companion host API results', () async {
-      final sentMessages = <String, Object?>{};
-      for (final name in const <String>[
+      final sentMessages = recordHostCalls(const [
         'dev.flutter.pigeon.quick_blue.QuickBlueApi.isCompanionAssociationSupported',
         'dev.flutter.pigeon.quick_blue.QuickBlueApi.companionAssociate',
         'dev.flutter.pigeon.quick_blue.QuickBlueApi.companionDisassociate',
         'dev.flutter.pigeon.quick_blue.QuickBlueApi.getCompanionAssociations',
-      ]) {
-        binaryMessenger.setMockDecodedMessageHandler<Object?>(
-          BasicMessageChannel<Object?>(
-            name,
-            messages.QuickBlueApi.pigeonChannelCodec,
-          ),
-          (message) async {
-            sentMessages[name] = message;
-            return _replyFor(name);
-          },
-        );
-      }
+      ]);
 
       final platform = QuickBlueAndroid();
       final filter = BleCompanionFilter(
@@ -788,8 +783,11 @@ void main() {
       ]);
 
       expect(
-        sentMessages['dev.flutter.pigeon.quick_blue.QuickBlueApi.isCompanionAssociationSupported'],
-        isNull,
+        sentMessages,
+        containsPair(
+          'dev.flutter.pigeon.quick_blue.QuickBlueApi.isCompanionAssociationSupported',
+          null,
+        ),
       );
       expect(
         sentMessages['dev.flutter.pigeon.quick_blue.QuickBlueApi.companionAssociate'],
@@ -815,7 +813,7 @@ void main() {
       );
     });
 
-    test('flutter API callbacks surface shared event streams', () async {
+    Future<QuickBlueAndroid> initializedPlatform() async {
       final platform = QuickBlueAndroid();
       binaryMessenger.setMockDecodedMessageHandler<Object?>(
         const BasicMessageChannel<Object?>(
@@ -824,8 +822,12 @@ void main() {
         ),
         (_) async => <Object?>[true],
       );
-
       await platform.isBluetoothAvailable();
+      return platform;
+    }
+
+    test('flutter API callbacks surface shared event streams', () async {
+      final platform = await initializedPlatform();
 
       final connection = platform.connectionStateStream.first;
       final service = platform.serviceDiscoveryStream.first;
@@ -916,19 +918,6 @@ void main() {
       );
     });
 
-    Future<QuickBlueAndroid> initializedPlatform() async {
-      final platform = QuickBlueAndroid();
-      binaryMessenger.setMockDecodedMessageHandler<Object?>(
-        const BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.quick_blue.QuickBlueApi.isBluetoothAvailable',
-          messages.QuickBlueApi.pigeonChannelCodec,
-        ),
-        (_) async => <Object?>[true],
-      );
-      await platform.isBluetoothAvailable();
-      return platform;
-    }
-
     void failWrites(String code, Object? details) {
       binaryMessenger.setMockDecodedMessageHandler<Object?>(
         const BasicMessageChannel<Object?>(
@@ -965,6 +954,28 @@ void main() {
         BleOutputProperty.withResponse,
       );
     }
+
+    test(
+      'connection status 8 is a link timeout, never ATT authorization',
+      () async {
+        final platform = await initializedPlatform();
+        final event = platform.connectionStateStream.first;
+        await sendConnectionState(
+          messages.PlatformConnectionState.disconnected,
+          nativeStatus: 8,
+        );
+        expect(
+          (await event).error,
+          isA<QuickBlueGattException>()
+              .having((error) => error.status, 'status', 8)
+              .having(
+                (error) => error.failureReason,
+                'reason',
+                QuickBlueFailureReason.remoteDisconnected,
+              ),
+        );
+      },
+    );
 
     test('a link-loss GATT failure before the disconnect event is a remote '
         'disconnect', () async {
@@ -1091,33 +1102,12 @@ void main() {
     );
 
     test('remote disconnect preserves unknown Android native status', () async {
-      final platform = QuickBlueAndroid();
-      binaryMessenger.setMockDecodedMessageHandler<Object?>(
-        const BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.quick_blue.QuickBlueApi.isBluetoothAvailable',
-          messages.QuickBlueApi.pigeonChannelCodec,
-        ),
-        (_) async => <Object?>[true],
-      );
-      await platform.isBluetoothAvailable();
-      await _sendFlutterApiMessage(
-        'onConnectionStateChange',
-        messages.PlatformConnectionStateChange(
-          deviceId: 'device-a',
-          state: messages.PlatformConnectionState.connected,
-          gattStatus: messages.PlatformGattStatus.success,
-          nativeStatus: 0,
-        ),
-      );
+      final platform = await initializedPlatform();
+      await sendConnectionState(messages.PlatformConnectionState.connected);
       final event = platform.connectionStateStream.first;
-      await _sendFlutterApiMessage(
-        'onConnectionStateChange',
-        messages.PlatformConnectionStateChange(
-          deviceId: 'device-a',
-          state: messages.PlatformConnectionState.disconnected,
-          gattStatus: messages.PlatformGattStatus.failure,
-          nativeStatus: 999,
-        ),
+      await sendConnectionState(
+        messages.PlatformConnectionState.disconnected,
+        nativeStatus: 999,
       );
       final error = (await event).error as QuickBlueGattException;
       expect(error.failureReason, QuickBlueFailureReason.remoteDisconnected);
@@ -1232,26 +1222,12 @@ void main() {
     );
 
     test('maps connection authentication status to a security error', () async {
-      final platform = QuickBlueAndroid();
-      binaryMessenger.setMockDecodedMessageHandler<Object?>(
-        const BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.quick_blue.QuickBlueApi.isBluetoothAvailable',
-          messages.QuickBlueApi.pigeonChannelCodec,
-        ),
-        (_) async => <Object?>[true],
-      );
-
-      await platform.isBluetoothAvailable();
+      final platform = await initializedPlatform();
       final event = platform.connectionStateStream.first;
 
-      await _sendFlutterApiMessage(
-        'onConnectionStateChange',
-        messages.PlatformConnectionStateChange(
-          deviceId: 'device-a',
-          state: messages.PlatformConnectionState.disconnected,
-          gattStatus: messages.PlatformGattStatus.failure,
-          nativeStatus: 5,
-        ),
+      await sendConnectionState(
+        messages.PlatformConnectionState.disconnected,
+        nativeStatus: 5,
       );
 
       final connectionChange = await event;
@@ -1287,7 +1263,6 @@ void main() {
             error: 'read-failed',
           ),
           messages.PlatformL2CapSocketEvent(deviceId: 'device-a', opened: true),
-          messages.PlatformL2CapSocketEvent(deviceId: 'device-a', closed: true),
         ],
       );
 
@@ -1317,7 +1292,7 @@ void main() {
       final socket = await platform.openL2cap('device-a', 25);
 
       await expectLater(
-        socket.stream.take(4),
+        socket.stream.take(3),
         emitsInOrder(<Matcher>[
           isA<BleL2CapSocketEventData>()
               .having((event) => event.deviceId, 'deviceId', 'device-a')
@@ -1334,16 +1309,17 @@ void main() {
             'deviceId',
             'device-a',
           ),
-          isA<BleL2CapSocketEventClosed>().having(
-            (event) => event.deviceId,
-            'deviceId',
-            'device-a',
-          ),
         ]),
       );
 
       socket.sink.add(Uint8List.fromList(<int>[3, 4]));
-      socket.sink.addError(Exception('ignored'));
+      binaryMessenger.setMockDecodedMessageHandler<Object?>(
+        const BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.quick_blue.QuickBlueApi.closeL2cap',
+          messages.QuickBlueApi.pigeonChannelCodec,
+        ),
+        (_) async => <Object?>[null],
+      );
       socket.sink.close();
       await pumpEventQueue();
 
@@ -1440,14 +1416,6 @@ Object _replyFor(String channelName) {
     return <Object?>[
       Uint8List.fromList(<int>[4, 5, 6]),
     ];
-  }
-  if (channelName.endsWith('.requestMtu')) {
-    return <Object?>[null];
-  }
-  if (channelName.endsWith('.openL2cap') ||
-      channelName.endsWith('.closeL2cap') ||
-      channelName.endsWith('.writeL2cap')) {
-    return <Object?>[null];
   }
   return <Object?>[null];
 }

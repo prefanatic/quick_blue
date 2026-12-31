@@ -1,5 +1,45 @@
 ## Unreleased
 
+- Drain Android L2CAP writes on local close with a 15-second deadline.
+  Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
+- Prevent removed Linux devices from returning during detach and clean up
+  Windows notification writes that outlive their requesting engine.
+- Reject invalid Darwin L2CAP PSMs before touching the shared channel and
+  serialize accessory session registration with invalidation.
+- Release completed reconnect waiters and prevent retired notification
+  requests from initiating security recovery.
+
+- Validate requested notification modes on web even for active subscriptions.
+  Limit browser hardware write approval to one selection and its unchanged
+  profile. Fix example scan, device switching and controls, smoke-test
+  expectations, disconnect race checks and native runner targets.
+
+- On Android, surface discovery failures, retire stalled GATT queues and isolate
+  detached clients. Restore notification state on failure, handle batched scans
+  and missing adapters, expand short companion UUIDs, and fix connection,
+  security, MTU and L2CAP stream lifetimes.
+- On iOS and macOS, route callbacks to their characteristic instance, wait for
+  duplicate services and report discovery and L2CAP failures. Reject invalid
+  numeric IDs, noncanonical device UUIDs and multiple manufacturer filters.
+  Allow AccessorySetupKit retry after invalidation.
+
+- Close notification streams on disconnect, release unused value routes and
+  retry timers, and allow recovery after synchronous connection errors.
+  Clarify ambiguous characteristic errors.
+- On Windows, return the requested read even during notifications, await radio
+  state and enumerate system connections. Correct 128-bit advertisement UUIDs
+  and validate manufacturer IDs. Retire stale connection attempts and GATT
+  work, preserve access errors and allow notification retries after failure
+  or service changes.
+- On Linux, keep L2CAP connection and I/O nonblocking, bound stalled retries,
+  and handle socket errors and small packet buffers. Track adapter and device
+  removal, cancel pending connections and reject stale GATT operations.
+- Refresh the BLE explorer when the GATT database changes. Ignore late results
+  after switching devices, disconnecting or restarting notifications.
+
+- Disable pub.dev publishing for all seven packages. Install from Git using
+  the same revision for each package.
+
 - Classify Android GATT failures on a lost link. A read, write or notification
   update that fails after, or within one second before, the disconnect event
   carries `remoteDisconnected`; the wait applies to native statuses 8, 19 and
@@ -28,8 +68,7 @@
 - Drop older Flutter support: require stable Flutter 3.47.7 (bundled Dart
   3.13.5), pin primary and fresh-resolution minimum-toolchain CI to that release,
   and document SDK migration. Retain standalone Dart 3.13 acceptance, the
-  Flutter-free dependency graph and existing generation pins. The separate Linux
-  publication metadata failure remains unresolved; no validation is disabled.
+  Flutter-free dependency graph and existing generation pins.
 - Isolate cold-SDK Flutter template bootstrap from external consumer dependency
   resolution, retaining the assertion that the consumer Pub cache starts empty.
 
@@ -133,8 +172,7 @@
   `implements: quick_blue` for Flutter's desktop Dart plugin selection.
 - Add a standalone Dart 3.13 fresh-cache dependency/manifest check and isolated
   package analysis/tests. Bluetooth hardware and physical ARM64 devices remain
-  untested. Linux publication still fails because Pub requires a Flutter minimum
-  for its plugin metadata; matched-source installations remain necessary.
+  untested.
 
 
 

@@ -15,8 +15,7 @@ over `quick_blue_core` plus `quick_blue_linux`. Its opt-in pairing policy and
 external BlueZ agent/service-user requirements are documented in
 [pairing guidance](../docs/pairing.md#headless-linux-agent-lifecycle). Flutter
 imports and normal library security recovery remain unchanged. Use matched source
-revisions: the [Linux publication metadata issue](../docs/install.md#publication-compatibility-limit)
-currently prevents a hosted release. Bluetooth hardware and physical ARM64 devices
+revisions. Bluetooth hardware and physical ARM64 devices
 remain untested.
 
 - [Example app](https://github.com/prefanatic/quick_blue/tree/master/quick_blue/example)
@@ -27,8 +26,7 @@ The [OKF knowledge bundle](../docs/index.md) is the canonical detailed
 repository documentation, with source-linked workflow pages and maintenance
 rules. This package README remains a package-level introduction and usage guide.
 
-> To use the code documented here, install this repository from Git. A hosted
-> `quick_blue` release may not contain the changes in this fork.
+> To use the code documented here, install this repository from Git.
 
 ## Contents
 
@@ -101,8 +99,7 @@ dependency_overrides:
 ```
 
 For reproducible builds, replace `master` with a tested commit SHA in all seven
-entries. If these changes become available in a hosted release, replace the Git
-dependency and overrides with the corresponding version constraint.
+entries.
 
 Linux consumers do not need a direct `bluez` dependency: `quick_blue_linux`
 declares it and Pub resolves it transitively, including from an empty cache.
@@ -425,7 +422,8 @@ of the old and new databases.
 Use `characteristic.notifications()` when a stream subscription should own
 notification setup and teardown. Concurrent listeners for the same
 characteristic share one native subscription, which is disabled after the final
-listener cancels.
+listener cancels. Disconnecting closes the notification streams. After reconnecting,
+discover services again and subscribe with a fresh characteristic handle.
 
 Use `characteristic.valueStream` with
 `characteristic.setNotifiable(...)` when callers must listen before enabling

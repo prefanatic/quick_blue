@@ -7,7 +7,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   FakeQuickBluePlatform({
     Uint8List? readValueResult,
     List<BluetoothService> discoveredServices = const <BluetoothService>[],
-    this.connectedDeviceIds = const <String>[],
     this.startScanError,
     List<Completer<void>> startScanCompletions = const <Completer<void>>[],
     List<Completer<void>> setNotifiableCompletions = const <Completer<void>>[],
@@ -39,7 +38,6 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   final List<String> calls = <String>[];
   final Uint8List readValueResult;
   final List<BluetoothService> discoveredServices;
-  final List<String> connectedDeviceIds;
   final Object? startScanError;
   final List<Completer<void>> startScanCompletions;
   final List<Completer<void>> setNotifiableCompletions;
@@ -110,10 +108,7 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
     calls.add('startScan');
     final error = startScanError;
     if (error != null) {
-      if (error is Error) {
-        throw error;
-      }
-      throw StateError(error.toString());
+      throw error;
     }
     if (_startScanCallCount < startScanCompletions.length) {
       await startScanCompletions[_startScanCallCount++].future;
@@ -128,10 +123,7 @@ class FakeQuickBluePlatform extends QuickBluePlatform {
   @override
   Future<List<BluetoothDevice>> connectedDevices({
     List<String> serviceUuids = const <String>[],
-  }) async {
-    calls.add('connectedDevices $serviceUuids');
-    return connectedDeviceIds.map(device).toList(growable: false);
-  }
+  }) async => const [];
 
   @override
   Future<void> connect(String deviceId) async {

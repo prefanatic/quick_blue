@@ -25,7 +25,6 @@ class NativeBus implements DBusClient {
   var stops = 0;
   final calls = <String>[];
   bool clientClaim = false;
-  final bool peerClaim = true;
   @override
   Future<DBusMethodSuccessResponse> callMethod({
     String? destination,
@@ -154,7 +153,6 @@ void main() {
         );
         expect(bus.clientClaim, isFalse);
         expect(bus.stops, 2);
-        expect(bus.peerClaim, isTrue);
       },
       timeout: const Timeout(Duration(seconds: 5)),
     );
@@ -258,11 +256,10 @@ void main() {
         print(
           'PROXY mode=$mode liveAfterSetup=$claimAfterEnable '
           'stopsBeforeDisconnect=$stopsBeforeDisconnect '
-          'claimAfterDisconnect=${bus.clientClaim} peerClaim=${bus.peerClaim} '
+          'claimAfterDisconnect=${bus.clientClaim} '
           'connected=${device.connected} disconnects=${device.disconnects} '
           'calls=${bus.calls}',
         );
-        expect(bus.peerClaim, isTrue);
         expect(device.connected, isTrue);
         expect(device.disconnects, 0);
         expect(bus.clientClaim, isFalse);

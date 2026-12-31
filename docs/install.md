@@ -9,9 +9,8 @@ sources: [{"id": "source1", "resource": "../quick_blue/pubspec.yaml"}, {"id": "s
 
 # Install from Git
 
-The documented repository may be ahead of hosted releases. Install the app-facing
-package and override all six dependencies; do not mix Git and hosted platform
-implementations. This app `pubspec.yaml` fragment follows the repository recipe.[^source3]
+Install the app-facing package from Git and override all six dependencies
+with the same Git revision. This app `pubspec.yaml` fragment follows the repository recipe.[^source3]
 
 ```yaml
 dependencies:
@@ -91,7 +90,9 @@ The paths above are placeholders. External path dependencies do not pull in the
 repository's Flutter workspace. To test these packages as roots, the verifier
 copies their sources outside the repository and supplies `resolution: null` in
 copied `pubspec_overrides.yaml` files; it never modifies source manifests or the
-pub cache. Run it with a separately installed Dart 3.13 SDK:
+pub cache. Run it with a separately installed Dart 3.13 SDK and Python with
+PyYAML 6.x (also included in the documentation environment). The verifier
+parses each resolved manifest, including inline YAML mappings.
 
 ```sh
 python3 scripts/check-headless-consumer.py --dart /absolute/dart-sdk/bin/dart
@@ -141,25 +142,13 @@ device operations and [pairing](pairing.md#headless-linux-agent-lifecycle) for
 the external agent/security boundary. ARM64 and hardware verification are
 separate, not implied by compilation on the build host.
 
-### Publication compatibility limit
-
-This split currently supports matched source consumers, not a verified hosted
-release. `dart pub publish --dry-run` rejects Linux's retained
-`flutter.plugin.platforms` metadata without a Flutter environment minimum.
-Restoring that minimum would violate the standalone dependency requirement;
-removing metadata would lose Flutter automatic registration. The repository's
-publish-readiness check therefore currently fails at Linux. A publication solution
-is still needed; this change does not disable validation or provide a hosted release.
-
 ## Requirements
 
 Flutter consumers now require Flutter 3.47.7 (bundled Dart 3.13.5); older Flutter
 releases are no longer supported. Upgrade the SDK before resolving this snapshot.
 CI pins both its primary and fresh-resolution minimum-toolchain lanes to 3.47.7.
 The pure-Dart packages retain their Dart 3.12.2 constraint and Flutter-free graph;
-standalone acceptance still uses a separately installed Dart 3.13 SDK. This
-support-policy change does not solve the publication metadata limit above or
-establish native or hardware compatibility. See
+standalone acceptance still uses a separately installed Dart 3.13 SDK. See
 [platform setup](platform-setup.md) for native requirements and
 [testing](testing.md) for the CI toolchain rather than treating minimums as proof
 of hardware verification.

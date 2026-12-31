@@ -157,7 +157,9 @@ hardware results.
    stage and full aggregate remain BLOCKED; no guessed read is attempted.
 3. Keep writes disabled unless your documented peripheral protocol has known-safe
    bytes. To test writes, fill `writeCharacteristic` and `safeWrite`, then
-   explicitly check the authorization checkbox. A write PASS means acknowledged
+   explicitly check the authorization checkbox. Approval applies to one selection
+   and its configured repeat cycles. Editing the profile or opening the chooser
+   clears the checkbox, even if selection fails. A write PASS means acknowledged
    transport completion, not proof of application state; verify the peripheral's
    application response separately if its protocol requires it.
 4. Click Select device and run loops. Each iteration asserts connect, authorized

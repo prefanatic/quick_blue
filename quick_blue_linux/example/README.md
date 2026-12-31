@@ -5,7 +5,8 @@ This is a pure-Dart example, not a service or a pairing agent. Start with the
 and [service-account and pairing setup](../../docs/pairing.md#headless-linux-agent-lifecycle).
 No Flutter SDK, engine, display or desktop session is needed by the executable.
 
-From the repository root, with a separately installed Dart 3.13 SDK:
+From the repository root, use a standalone Dart 3.13 SDK and Python 3
+with PyYAML 6.x for the verifier.
 
 ```sh
 python3 scripts/check-headless-consumer.py --dart /absolute/dart-sdk/bin/dart

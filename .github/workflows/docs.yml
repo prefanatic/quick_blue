@@ -2,34 +2,22 @@ name: Documentation
 
 on:
   pull_request:
-    paths:
+    paths: &docs_paths
       - 'docs/**'
       - 'zensical.toml'
-      - 'scripts/check-okf.py'
-      - 'scripts/test_check_okf.py'
-      - 'scripts/check-docs-site.py'
-      - 'scripts/test_check_docs_site.py'
-      - 'scripts/check-linux-consumer.py'
-      - 'scripts/test_check_linux_consumer.py'
-      - 'scripts/publish-packages.sh'
-      - 'scripts/test_publish_packages.py'
-      - 'scripts/requirements-docs.txt'
+      - 'scripts/**'
+      - 'quick_blue/example/*/RunnerTests/RunnerTests.swift'
+      - 'quick_blue/example/windows/runner/utils.cpp'
+      - 'quick_blue_windows/windows/quick_blue_windows_plugin.cpp'
+      - '.vscode/launch.json'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/example-release.yml'
+      - '**/pubspec.yaml'
+      - 'quick_blue/example/macos/Runner/Configs/AppInfo.xcconfig'
       - '.github/workflows/docs.yml'
   push:
     branches: [master]
-    paths:
-      - 'docs/**'
-      - 'zensical.toml'
-      - 'scripts/check-okf.py'
-      - 'scripts/test_check_okf.py'
-      - 'scripts/check-docs-site.py'
-      - 'scripts/test_check_docs_site.py'
-      - 'scripts/check-linux-consumer.py'
-      - 'scripts/test_check_linux_consumer.py'
-      - 'scripts/publish-packages.sh'
-      - 'scripts/test_publish_packages.py'
-      - 'scripts/requirements-docs.txt'
-      - '.github/workflows/docs.yml'
+    paths: *docs_paths
   workflow_dispatch:
 
 permissions:

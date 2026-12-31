@@ -47,40 +47,23 @@ jobs:
 
           dart format --output=none --set-exit-if-changed "${dart_files[@]}"
 
-          (cd quick_blue && dart run pigeon --input pigeons/messages.dart)
-          (cd quick_blue_darwin && dart run pigeon --input pigeons/messages.dart)
-          (cd quick_blue_windows && dart run pigeon --input pigeons/messages.dart)
+          bash scripts/check-pigeon.sh
 
-          git diff --exit-code -- \
-            quick_blue/lib/src/messages.g.dart \
-            quick_blue/android/src/main/kotlin/com/example/quick_blue/Messages.g.kt \
-            quick_blue_darwin/lib/src/messages.g.dart \
-            quick_blue_darwin/darwin/quick_blue_darwin/Sources/quick_blue_darwin/Messages.g.swift \
-            quick_blue_windows/lib/src/messages.g.dart \
-            quick_blue_windows/windows/messages.g.cpp \
-            quick_blue_windows/windows/messages.g.h
-
-          for package in \
-            quick_blue \
-            quick_blue/example \
-            quick_blue_darwin \
-            quick_blue_linux \
-            quick_blue_platform_interface \
+          packages=(
+            quick_blue
+            quick_blue/example
+            quick_blue_darwin
+            quick_blue_linux
+            quick_blue_platform_interface
             quick_blue_windows
-          do
+          )
+          for package in "${packages[@]}"; do
             echo "::group::flutter analyze $package"
             (cd "$package" && flutter analyze)
             echo "::endgroup::"
           done
 
-          for package in \
-            quick_blue \
-            quick_blue/example \
-            quick_blue_darwin \
-            quick_blue_linux \
-            quick_blue_platform_interface \
-            quick_blue_windows
-          do
+          for package in "${packages[@]}"; do
             echo "::group::flutter test $package"
             (cd "$package" && flutter test)
             echo "::endgroup::"
@@ -207,7 +190,7 @@ jobs:
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
           cache: true
