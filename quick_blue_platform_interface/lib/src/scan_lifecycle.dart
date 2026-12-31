@@ -91,6 +91,17 @@ class ScanLifecycleCoordinator {
     _ScanConfiguration configuration,
     Set<String> seenDeviceIds,
   ) {
+    final rssi = configuration.scanFilter.rssi;
+    if (rssi != null && result.rssi < rssi) {
+      return false;
+    }
+
+    final suppressDuplicates =
+        configuration.scanOptions.allowDuplicates == false;
+    if (suppressDuplicates && seenDeviceIds.contains(result.deviceId)) {
+      return false;
+    }
+
     if (!matchesServiceDataFilter(
       configuration.scanFilter.serviceData,
       result.serviceData,
@@ -98,16 +109,8 @@ class ScanLifecycleCoordinator {
       return false;
     }
 
-    final rssi = configuration.scanFilter.rssi;
-    if (rssi != null && result.rssi < rssi) {
-      return false;
-    }
-
-    if (configuration.scanOptions.allowDuplicates == false &&
-        !seenDeviceIds.add(result.deviceId)) {
-      return false;
-    }
-
+    // A later advertisement from a rejected device can still match.
+    if (suppressDuplicates) seenDeviceIds.add(result.deviceId);
     return true;
   }
 

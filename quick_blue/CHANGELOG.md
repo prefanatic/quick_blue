@@ -18,6 +18,8 @@
   detached clients. Restore notification state on failure, handle batched scans
   and missing adapters, expand short companion UUIDs, and fix connection,
   security, MTU and L2CAP stream lifetimes.
+- Skip service-data checks for weak or already emitted advertisements when
+  managed scan filters exclude them.
 - On iOS and macOS, route callbacks to their characteristic instance, wait for
   duplicate services and report discovery and L2CAP failures. Reject invalid
   numeric IDs, noncanonical device UUIDs and multiple manufacturer filters.
