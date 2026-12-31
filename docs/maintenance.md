@@ -108,7 +108,14 @@ Its critical failures use explicit exceptions, not optimization-sensitive assert
 See [maintenance-tool regressions](testing.md#maintenance-tool-regressions) for
 the hermetic suite and its proof boundaries.
 
-The workflow `.github/workflows/docs.yml` validates OKF and builds on matching
+The example release workflow uses the tested Flutter version. Its iOS
+artifact is a debug simulator build. The macOS archive contains the Xcode
+product `quick_blue_example.app`. Editor launch profiles run from
+`quick_blue/example`.
+
+The workflow `.github/workflows/docs.yml` runs the maintenance suite for
+changes under `scripts/` as well as the workflow and manifest inputs it checks.
+It validates OKF and builds on matching
 pull requests and `master` pushes. Deployment runs only in
 `prefanatic/quick_blue` on `master` (including manual dispatch on that branch),
 not in a fork or on a PR. It follows the

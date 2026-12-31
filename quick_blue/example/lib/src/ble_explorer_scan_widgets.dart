@@ -2,6 +2,7 @@ part of 'ble_explorer_page.dart';
 
 class _ScanPane extends StatelessWidget {
   const _ScanPane({
+    required this.options,
     required this.availabilityChecked,
     required this.bluetoothState,
     required this.bluetoothAvailable,
@@ -11,45 +12,11 @@ class _ScanPane extends StatelessWidget {
     required this.deviceRow,
     required this.selectedDeviceId,
     required this.serviceFilterController,
-    required this.androidReportDelayMillisController,
-    required this.darwinSolicitedServiceUuidsController,
-    required this.linuxRssiController,
-    required this.linuxPathlossController,
-    required this.linuxPatternController,
-    required this.windowsInRangeThresholdController,
-    required this.windowsOutOfRangeThresholdController,
-    required this.windowsOutOfRangeTimeoutMillisController,
-    required this.windowsSamplingIntervalMillisController,
-    required this.scanAllowDuplicates,
-    required this.scanMode,
-    required this.androidScanMode,
-    required this.androidCallbackType,
-    required this.androidMatchMode,
-    required this.androidNumOfMatches,
-    required this.androidLegacy,
-    required this.androidPhy,
-    required this.darwinAllowDuplicates,
-    required this.linuxTransport,
-    required this.linuxDuplicateData,
-    required this.linuxDiscoverable,
-    required this.windowsScanMode,
     required this.onToggleScan,
     required this.onSelectDevice,
-    required this.onScanAllowDuplicatesChanged,
-    required this.onScanModeChanged,
-    required this.onAndroidScanModeChanged,
-    required this.onAndroidCallbackTypeChanged,
-    required this.onAndroidMatchModeChanged,
-    required this.onAndroidNumOfMatchesChanged,
-    required this.onAndroidLegacyChanged,
-    required this.onAndroidPhyChanged,
-    required this.onDarwinAllowDuplicatesChanged,
-    required this.onLinuxTransportChanged,
-    required this.onLinuxDuplicateDataChanged,
-    required this.onLinuxDiscoverableChanged,
-    required this.onWindowsScanModeChanged,
   });
 
+  final BleExplorerController options;
   final bool availabilityChecked;
   final BlueBluetoothState bluetoothState;
   final bool bluetoothAvailable;
@@ -59,43 +26,8 @@ class _ScanPane extends StatelessWidget {
   final ValueListenable<BlueScanResult> Function(BlueScanResult) deviceRow;
   final String? selectedDeviceId;
   final TextEditingController serviceFilterController;
-  final TextEditingController androidReportDelayMillisController;
-  final TextEditingController darwinSolicitedServiceUuidsController;
-  final TextEditingController linuxRssiController;
-  final TextEditingController linuxPathlossController;
-  final TextEditingController linuxPatternController;
-  final TextEditingController windowsInRangeThresholdController;
-  final TextEditingController windowsOutOfRangeThresholdController;
-  final TextEditingController windowsOutOfRangeTimeoutMillisController;
-  final TextEditingController windowsSamplingIntervalMillisController;
-  final bool? scanAllowDuplicates;
-  final ScanMode? scanMode;
-  final AndroidScanMode? androidScanMode;
-  final AndroidScanCallbackType androidCallbackType;
-  final AndroidScanMatchMode androidMatchMode;
-  final AndroidScanNumOfMatches? androidNumOfMatches;
-  final bool? androidLegacy;
-  final AndroidScanPhy? androidPhy;
-  final bool? darwinAllowDuplicates;
-  final LinuxScanTransport linuxTransport;
-  final bool? linuxDuplicateData;
-  final bool? linuxDiscoverable;
-  final WindowsScanMode? windowsScanMode;
   final ToggleScanCallback onToggleScan;
   final SelectDeviceCallback onSelectDevice;
-  final NullableBoolChangedCallback onScanAllowDuplicatesChanged;
-  final ValueChanged<ScanMode?> onScanModeChanged;
-  final ValueChanged<AndroidScanMode?> onAndroidScanModeChanged;
-  final ValueChanged<AndroidScanCallbackType> onAndroidCallbackTypeChanged;
-  final ValueChanged<AndroidScanMatchMode> onAndroidMatchModeChanged;
-  final ValueChanged<AndroidScanNumOfMatches?> onAndroidNumOfMatchesChanged;
-  final NullableBoolChangedCallback onAndroidLegacyChanged;
-  final ValueChanged<AndroidScanPhy?> onAndroidPhyChanged;
-  final NullableBoolChangedCallback onDarwinAllowDuplicatesChanged;
-  final ValueChanged<LinuxScanTransport> onLinuxTransportChanged;
-  final NullableBoolChangedCallback onLinuxDuplicateDataChanged;
-  final NullableBoolChangedCallback onLinuxDiscoverableChanged;
-  final ValueChanged<WindowsScanMode?> onWindowsScanModeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -159,54 +91,7 @@ class _ScanPane extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    _ScanOptionsPanel(
-                      enabled: !scanning,
-                      androidReportDelayMillisController:
-                          androidReportDelayMillisController,
-                      darwinSolicitedServiceUuidsController:
-                          darwinSolicitedServiceUuidsController,
-                      linuxRssiController: linuxRssiController,
-                      linuxPathlossController: linuxPathlossController,
-                      linuxPatternController: linuxPatternController,
-                      windowsInRangeThresholdController:
-                          windowsInRangeThresholdController,
-                      windowsOutOfRangeThresholdController:
-                          windowsOutOfRangeThresholdController,
-                      windowsOutOfRangeTimeoutMillisController:
-                          windowsOutOfRangeTimeoutMillisController,
-                      windowsSamplingIntervalMillisController:
-                          windowsSamplingIntervalMillisController,
-                      scanAllowDuplicates: scanAllowDuplicates,
-                      scanMode: scanMode,
-                      androidScanMode: androidScanMode,
-                      androidCallbackType: androidCallbackType,
-                      androidMatchMode: androidMatchMode,
-                      androidNumOfMatches: androidNumOfMatches,
-                      androidLegacy: androidLegacy,
-                      androidPhy: androidPhy,
-                      darwinAllowDuplicates: darwinAllowDuplicates,
-                      linuxTransport: linuxTransport,
-                      linuxDuplicateData: linuxDuplicateData,
-                      linuxDiscoverable: linuxDiscoverable,
-                      windowsScanMode: windowsScanMode,
-                      onScanAllowDuplicatesChanged:
-                          onScanAllowDuplicatesChanged,
-                      onScanModeChanged: onScanModeChanged,
-                      onAndroidScanModeChanged: onAndroidScanModeChanged,
-                      onAndroidCallbackTypeChanged:
-                          onAndroidCallbackTypeChanged,
-                      onAndroidMatchModeChanged: onAndroidMatchModeChanged,
-                      onAndroidNumOfMatchesChanged:
-                          onAndroidNumOfMatchesChanged,
-                      onAndroidLegacyChanged: onAndroidLegacyChanged,
-                      onAndroidPhyChanged: onAndroidPhyChanged,
-                      onDarwinAllowDuplicatesChanged:
-                          onDarwinAllowDuplicatesChanged,
-                      onLinuxTransportChanged: onLinuxTransportChanged,
-                      onLinuxDuplicateDataChanged: onLinuxDuplicateDataChanged,
-                      onLinuxDiscoverableChanged: onLinuxDiscoverableChanged,
-                      onWindowsScanModeChanged: onWindowsScanModeChanged,
-                    ),
+                    _ScanOptionsPanel(enabled: !scanning, options: options),
                     if (scanning) ...[
                       const SizedBox(height: 10),
                       LinearProgressIndicator(value: _scanProgress),
@@ -251,9 +136,6 @@ class _ScanPane extends StatelessWidget {
   }
 
   double get _scanProgress {
-    if (!scanning) {
-      return 0;
-    }
     final remaining =
         scanRemaining.inMilliseconds / scanDuration.inMilliseconds;
     return 1 - remaining.clamp(0, 1);
@@ -277,81 +159,10 @@ class _ScanPane extends StatelessWidget {
 }
 
 class _ScanOptionsPanel extends StatelessWidget {
-  const _ScanOptionsPanel({
-    required this.enabled,
-    required this.androidReportDelayMillisController,
-    required this.darwinSolicitedServiceUuidsController,
-    required this.linuxRssiController,
-    required this.linuxPathlossController,
-    required this.linuxPatternController,
-    required this.windowsInRangeThresholdController,
-    required this.windowsOutOfRangeThresholdController,
-    required this.windowsOutOfRangeTimeoutMillisController,
-    required this.windowsSamplingIntervalMillisController,
-    required this.scanAllowDuplicates,
-    required this.scanMode,
-    required this.androidScanMode,
-    required this.androidCallbackType,
-    required this.androidMatchMode,
-    required this.androidNumOfMatches,
-    required this.androidLegacy,
-    required this.androidPhy,
-    required this.darwinAllowDuplicates,
-    required this.linuxTransport,
-    required this.linuxDuplicateData,
-    required this.linuxDiscoverable,
-    required this.windowsScanMode,
-    required this.onScanAllowDuplicatesChanged,
-    required this.onScanModeChanged,
-    required this.onAndroidScanModeChanged,
-    required this.onAndroidCallbackTypeChanged,
-    required this.onAndroidMatchModeChanged,
-    required this.onAndroidNumOfMatchesChanged,
-    required this.onAndroidLegacyChanged,
-    required this.onAndroidPhyChanged,
-    required this.onDarwinAllowDuplicatesChanged,
-    required this.onLinuxTransportChanged,
-    required this.onLinuxDuplicateDataChanged,
-    required this.onLinuxDiscoverableChanged,
-    required this.onWindowsScanModeChanged,
-  });
+  const _ScanOptionsPanel({required this.options, required this.enabled});
 
+  final BleExplorerController options;
   final bool enabled;
-  final TextEditingController androidReportDelayMillisController;
-  final TextEditingController darwinSolicitedServiceUuidsController;
-  final TextEditingController linuxRssiController;
-  final TextEditingController linuxPathlossController;
-  final TextEditingController linuxPatternController;
-  final TextEditingController windowsInRangeThresholdController;
-  final TextEditingController windowsOutOfRangeThresholdController;
-  final TextEditingController windowsOutOfRangeTimeoutMillisController;
-  final TextEditingController windowsSamplingIntervalMillisController;
-  final bool? scanAllowDuplicates;
-  final ScanMode? scanMode;
-  final AndroidScanMode? androidScanMode;
-  final AndroidScanCallbackType androidCallbackType;
-  final AndroidScanMatchMode androidMatchMode;
-  final AndroidScanNumOfMatches? androidNumOfMatches;
-  final bool? androidLegacy;
-  final AndroidScanPhy? androidPhy;
-  final bool? darwinAllowDuplicates;
-  final LinuxScanTransport linuxTransport;
-  final bool? linuxDuplicateData;
-  final bool? linuxDiscoverable;
-  final WindowsScanMode? windowsScanMode;
-  final NullableBoolChangedCallback onScanAllowDuplicatesChanged;
-  final ValueChanged<ScanMode?> onScanModeChanged;
-  final ValueChanged<AndroidScanMode?> onAndroidScanModeChanged;
-  final ValueChanged<AndroidScanCallbackType> onAndroidCallbackTypeChanged;
-  final ValueChanged<AndroidScanMatchMode> onAndroidMatchModeChanged;
-  final ValueChanged<AndroidScanNumOfMatches?> onAndroidNumOfMatchesChanged;
-  final NullableBoolChangedCallback onAndroidLegacyChanged;
-  final ValueChanged<AndroidScanPhy?> onAndroidPhyChanged;
-  final NullableBoolChangedCallback onDarwinAllowDuplicatesChanged;
-  final ValueChanged<LinuxScanTransport> onLinuxTransportChanged;
-  final NullableBoolChangedCallback onLinuxDuplicateDataChanged;
-  final NullableBoolChangedCallback onLinuxDiscoverableChanged;
-  final ValueChanged<WindowsScanMode?> onWindowsScanModeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -385,53 +196,53 @@ class _ScanOptionsPanel extends StatelessWidget {
                     _BoolOptionDropdown(
                       label: 'Allow duplicates',
                       enabled: enabled,
-                      value: scanAllowDuplicates,
+                      value: options.scanAllowDuplicates,
                       defaultLabel: 'Default (Enabled)',
-                      onChanged: onScanAllowDuplicatesChanged,
+                      onChanged: options.setScanAllowDuplicates,
                     ),
                   if (_showsAndroidOptions(context)) ...[
                     _EnumOptionDropdown<AndroidScanMode>(
                       label: 'Android mode',
                       enabled: enabled,
-                      value: androidScanMode,
+                      value: options.androidScanMode,
                       values: AndroidScanMode.values,
                       defaultLabel: 'Default (Low latency)',
-                      onChanged: onAndroidScanModeChanged,
+                      onChanged: options.setAndroidScanMode,
                     ),
                     _EnumOptionDropdown<AndroidScanCallbackType>(
                       label: 'Callback type',
                       enabled: enabled,
-                      value: androidCallbackType,
+                      value: options.androidCallbackType,
                       values: AndroidScanCallbackType.values,
                       includeDefault: false,
                       onChanged: (value) {
                         if (value != null) {
-                          onAndroidCallbackTypeChanged(value);
+                          options.setAndroidCallbackType(value);
                         }
                       },
                     ),
                     _EnumOptionDropdown<AndroidScanMatchMode>(
                       label: 'Match mode',
                       enabled: enabled,
-                      value: androidMatchMode,
+                      value: options.androidMatchMode,
                       values: AndroidScanMatchMode.values,
                       includeDefault: false,
                       onChanged: (value) {
                         if (value != null) {
-                          onAndroidMatchModeChanged(value);
+                          options.setAndroidMatchMode(value);
                         }
                       },
                     ),
                     _EnumOptionDropdown<AndroidScanNumOfMatches>(
                       label: 'Num matches',
                       enabled: enabled,
-                      value: androidNumOfMatches,
+                      value: options.androidNumOfMatches,
                       values: AndroidScanNumOfMatches.values,
                       defaultLabel: 'Default (System)',
-                      onChanged: onAndroidNumOfMatchesChanged,
+                      onChanged: options.setAndroidNumOfMatches,
                     ),
                     _NumberOptionField(
-                      controller: androidReportDelayMillisController,
+                      controller: options.androidReportDelayMillisController,
                       enabled: enabled,
                       label: 'Report delay ms',
                       defaultValueLabel: 'Default (0 ms)',
@@ -439,29 +250,29 @@ class _ScanOptionsPanel extends StatelessWidget {
                     _BoolOptionDropdown(
                       label: 'Legacy',
                       enabled: enabled,
-                      value: androidLegacy,
+                      value: options.androidLegacy,
                       defaultLabel: 'Default (System)',
-                      onChanged: onAndroidLegacyChanged,
+                      onChanged: options.setAndroidLegacy,
                     ),
                     _EnumOptionDropdown<AndroidScanPhy>(
                       label: 'PHY',
                       enabled: enabled,
-                      value: androidPhy,
+                      value: options.androidPhy,
                       values: AndroidScanPhy.values,
                       defaultLabel: 'Default (System)',
-                      onChanged: onAndroidPhyChanged,
+                      onChanged: options.setAndroidPhy,
                     ),
                   ],
                   if (_showsDarwinOptions(context)) ...[
                     _BoolOptionDropdown(
                       label: 'Allow duplicates',
                       enabled: enabled,
-                      value: darwinAllowDuplicates,
+                      value: options.darwinAllowDuplicates,
                       defaultLabel: 'Default (Enabled)',
-                      onChanged: onDarwinAllowDuplicatesChanged,
+                      onChanged: options.setDarwinAllowDuplicates,
                     ),
                     _TextOptionField(
-                      controller: darwinSolicitedServiceUuidsController,
+                      controller: options.darwinSolicitedServiceUuidsController,
                       enabled: enabled,
                       label: 'Solicited services',
                       hintText: '180d, 180f',
@@ -470,13 +281,13 @@ class _ScanOptionsPanel extends StatelessWidget {
                   ],
                   if (_showsLinuxOptions(context)) ...[
                     _NumberOptionField(
-                      controller: linuxRssiController,
+                      controller: options.linuxRssiController,
                       enabled: enabled,
                       label: 'RSSI',
                       defaultValueLabel: 'Default (No filter)',
                     ),
                     _NumberOptionField(
-                      controller: linuxPathlossController,
+                      controller: options.linuxPathlossController,
                       enabled: enabled,
                       label: 'Pathloss',
                       defaultValueLabel: 'Default (No filter)',
@@ -484,31 +295,31 @@ class _ScanOptionsPanel extends StatelessWidget {
                     _EnumOptionDropdown<LinuxScanTransport>(
                       label: 'Transport',
                       enabled: enabled,
-                      value: linuxTransport,
+                      value: options.linuxTransport,
                       values: LinuxScanTransport.values,
                       includeDefault: false,
                       onChanged: (value) {
                         if (value != null) {
-                          onLinuxTransportChanged(value);
+                          options.setLinuxTransport(value);
                         }
                       },
                     ),
                     _BoolOptionDropdown(
                       label: 'Allow duplicates',
                       enabled: enabled,
-                      value: linuxDuplicateData,
+                      value: options.linuxDuplicateData,
                       defaultLabel: 'Default (Disabled)',
-                      onChanged: onLinuxDuplicateDataChanged,
+                      onChanged: options.setLinuxDuplicateData,
                     ),
                     _BoolOptionDropdown(
                       label: 'Discoverable',
                       enabled: enabled,
-                      value: linuxDiscoverable,
+                      value: options.linuxDiscoverable,
                       defaultLabel: 'Default (System)',
-                      onChanged: onLinuxDiscoverableChanged,
+                      onChanged: options.setLinuxDiscoverable,
                     ),
                     _TextOptionField(
-                      controller: linuxPatternController,
+                      controller: options.linuxPatternController,
                       enabled: enabled,
                       label: 'Pattern',
                       defaultValueLabel: 'Default (None)',
@@ -518,31 +329,33 @@ class _ScanOptionsPanel extends StatelessWidget {
                     _EnumOptionDropdown<WindowsScanMode>(
                       label: 'Scan mode',
                       enabled: enabled,
-                      value: windowsScanMode,
+                      value: options.windowsScanMode,
                       values: WindowsScanMode.values,
                       defaultLabel: 'Default (System)',
-                      onChanged: onWindowsScanModeChanged,
+                      onChanged: options.setWindowsScanMode,
                     ),
                     _NumberOptionField(
-                      controller: windowsInRangeThresholdController,
+                      controller: options.windowsInRangeThresholdController,
                       enabled: enabled,
                       label: 'In range dBm',
                       defaultValueLabel: 'Default (No filter)',
                     ),
                     _NumberOptionField(
-                      controller: windowsOutOfRangeThresholdController,
+                      controller: options.windowsOutOfRangeThresholdController,
                       enabled: enabled,
                       label: 'Out range dBm',
                       defaultValueLabel: 'Default (No filter)',
                     ),
                     _NumberOptionField(
-                      controller: windowsOutOfRangeTimeoutMillisController,
+                      controller:
+                          options.windowsOutOfRangeTimeoutMillisController,
                       enabled: enabled,
                       label: 'Out timeout ms',
                       defaultValueLabel: 'Default (System)',
                     ),
                     _NumberOptionField(
-                      controller: windowsSamplingIntervalMillisController,
+                      controller:
+                          options.windowsSamplingIntervalMillisController,
                       enabled: enabled,
                       label: 'Sample interval ms',
                       defaultValueLabel: 'Default (System)',
@@ -651,15 +464,18 @@ class _ChoiceOptionTile<T> extends StatelessWidget {
       (choice) => choice.value == selectedValue,
       orElse: () => choices.first,
     );
-    return PopupMenuButton<T>(
+    return PopupMenuButton<_OptionChoice<T>>(
       enabled: enabled,
-      initialValue: selected.value,
+      initialValue: selected,
       tooltip: label,
-      onSelected: onSelected,
+      onSelected: (choice) => onSelected(choice.value),
       itemBuilder: (context) {
         return [
           for (final choice in choices)
-            PopupMenuItem<T>(value: choice.value, child: Text(choice.label)),
+            PopupMenuItem<_OptionChoice<T>>(
+              value: choice,
+              child: Text(choice.label),
+            ),
         ];
       },
       child: _OptionTileShell(

@@ -7,6 +7,36 @@ import 'package:quick_blue_platform_interface/src/cancellation_signal.dart';
 /// precedence rules are load-bearing: a genuine platform failure must win over a
 /// later cancellation, and a cancellation is one-shot.
 void main() {
+  test('a throwing cancellation factory settles the race', () async {
+    final signal = CancellationSignal();
+    final pending = signal.race(
+      Completer<void>().future,
+      cancellationError: () => throw StateError('cancelled'),
+    );
+    signal.cancel();
+    await expectLater(
+      pending.timeout(const Duration(seconds: 1)),
+      throwsStateError,
+    );
+  });
+
+  test('stopping only visits outstanding races', () async {
+    final signal = CancellationSignal();
+    var calls = 0;
+    Object stopped() => StateError('stop ${++calls}');
+    for (var i = 0; i < 100; i++) {
+      await signal.race(Future<void>.value(), cancellationError: stopped);
+    }
+    final pending = signal.race(
+      Completer<void>().future,
+      cancellationError: stopped,
+    );
+    signal.cancel();
+    await expectLater(pending, throwsStateError);
+    await pumpEventQueue();
+    expect(calls, 1);
+  });
+
   test('an operation that completes first wins', () async {
     final signal = CancellationSignal();
     final completer = Completer<int>();

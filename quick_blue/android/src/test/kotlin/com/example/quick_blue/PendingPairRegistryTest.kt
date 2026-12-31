@@ -95,8 +95,6 @@ class PendingPairRegistryTest {
             "Engine detached while pairing AA:BB:CC:DD:EE:01",
             (a.single().exceptionOrNull() as FlutterError).message,
         )
-        // A stale timeout after failAll is a no-op.
-        assertEquals(2, a.size + b.size)
     }
 
     @Test

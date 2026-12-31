@@ -867,7 +867,7 @@ class QuickBlueApi {
     ;
   }
 
-  Future<void> readValue(String deviceId, String service, String characteristic) async {
+  Future<Uint8List> readValue(String deviceId, String service, String characteristic) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.quick_blue_windows.QuickBlueApi.readValue$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
@@ -877,12 +877,13 @@ class QuickBlueApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[deviceId, service, characteristic]);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 
-    _extractReplyValueOrThrow(
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
         pigeonVar_replyList,
         pigeonVar_channelName,
-        isNullValid: true,
+        isNullValid: false,
     )
     ;
+    return pigeonVar_replyValue! as Uint8List;
   }
 
   Future<void> writeValue(String deviceId, String service, String characteristic, Uint8List value, PlatformBleOutputProperty bleOutputProperty) async {

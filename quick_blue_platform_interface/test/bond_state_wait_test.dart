@@ -33,9 +33,7 @@ void main() {
     await tester.pump();
     expect(platform.listenerCount, 1);
     await tester.pump(const Duration(seconds: 5));
-    await tester.runAsync(() async {
-      await expectation;
-    });
+    await expectation;
     expect(platform.listenerCount, 0);
     expect(platform.calls, ['bondState device-a']);
   });
@@ -58,9 +56,7 @@ void main() {
     expect(platform.listenerCount, 1);
     token.cancel();
     await tester.pump();
-    await tester.runAsync(() async {
-      await expectation;
-    });
+    await expectation;
     expect(platform.listenerCount, 0);
     // The fake-clock harness also checks timer cleanup at test exit.
     expect(platform.calls, ['bondState device-a']);
@@ -93,9 +89,7 @@ void main() {
           token.cancel();
           await tester.pump();
         }
-        await tester.runAsync(() async {
-          await expectation;
-        });
+        await expectation;
         expect(platform.listenerCount, 0);
         // A late snapshot error is handled and cannot revive the observer.
         snapshot.completeError(StateError('late snapshot failure'));
@@ -129,9 +123,7 @@ void main() {
           token.cancel();
           await tester.pump();
         }
-        await tester.runAsync(() async {
-          await expectation;
-        });
+        await expectation;
         expect(platform.listenerCount, 1);
         platform.addBondStateChange(
           'device-a',
@@ -139,7 +131,7 @@ void main() {
           previousState: BluetoothBondState.notBonded,
         );
         await tester.pump();
-        expect(await tester.runAsync(() => second), BluetoothBondState.bonding);
+        expect(await second, BluetoothBondState.bonding);
         expect(platform.listenerCount, 0);
         expect(platform.calls, ['bondState device-a', 'bondState device-a']);
       },
@@ -165,7 +157,7 @@ void main() {
     await tester.pump();
     snapshot.complete(BluetoothBondState.notBonded);
     await tester.pump();
-    expect(await tester.runAsync(() => waiting), BluetoothBondState.bonded);
+    expect(await waiting, BluetoothBondState.bonded);
     expect(platform.listenerCount, 0);
   });
 
@@ -184,7 +176,7 @@ void main() {
           cancellationToken: token,
         );
     await tester.pump();
-    expect(await tester.runAsync(() => waiting), BluetoothBondState.bonded);
+    expect(await waiting, BluetoothBondState.bonded);
     expect(platform.listenerCount, 0);
     token.cancel();
     await tester.pump();
@@ -206,9 +198,7 @@ void main() {
     final expectation = expectLater(waiting, throwsA(same(error)));
     snapshot.completeError(error);
     await tester.pump();
-    await tester.runAsync(() async {
-      await expectation;
-    });
+    await expectation;
     expect(platform.listenerCount, 0);
   });
 
@@ -273,7 +263,7 @@ void main() {
       previousState: BluetoothBondState.bonding,
     );
     await tester.pump();
-    expect(await tester.runAsync(() => waiting), BluetoothBondState.bonded);
+    expect(await waiting, BluetoothBondState.bonded);
     expect(platform.listenerCount, 0);
   });
 }

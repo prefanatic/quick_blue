@@ -5,6 +5,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 bootstrap_script="$repo_root/scripts/windows-integration-test/run-quick-blue-test.ps1"
 common_script="$repo_root/scripts/windows-integration-test/windows-integration-common.ps1"
 work_dir="${QUICK_BLUE_WINDOWS_WORK_DIR:-"$repo_root/.dart_tool/dockur_windows"}"
+if [[ "$work_dir" != /* ]]; then
+  work_dir="$PWD/$work_dir"
+fi
 oem_dir="$work_dir/oem"
 storage_dir="$work_dir/storage"
 logs_dir="$work_dir/logs"
@@ -214,6 +217,13 @@ build_docker_args() {
     -e "VERSION=$version" -e "RAM_SIZE=$memory"
     -e "CPU_CORES=$cpu_cores" -e "DISK_SIZE=$disk_size"
   )
+  # Scheduled tasks always use these paths inside the guest's Shared folder.
+  if [[ "$work_dir" != "$repo_root/.dart_tool/dockur_windows" ]]; then
+    docker_args+=(
+      -v "$oem_dir:/shared/.dart_tool/dockur_windows/oem"
+      -v "$logs_dir:/shared/.dart_tool/dockur_windows/logs"
+    )
+  fi
   if [[ -e /dev/kvm ]]; then docker_args+=(--device /dev/kvm); fi
   if [[ -n "$usb_device_path" ]]; then
     docker_args+=(--device "$usb_device_path:$usb_device_path" -e "ARGUMENTS=$usb_qemu_arguments")

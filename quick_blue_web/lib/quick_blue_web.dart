@@ -61,7 +61,7 @@ class QuickBlueWeb extends QuickBluePlatform {
   final _sessions = <String, _Session>{};
   final _pending = <String, int>{};
   final _retiring = <String, Future<void>>{};
-  Object? _chooser;
+  bool _chooserPending = false;
 
   static void registerWith(Registrar registrar) {
     QuickBluePlatform.instance = QuickBlueWeb();
@@ -169,7 +169,7 @@ class QuickBlueWeb extends QuickBluePlatform {
     // Deliberately no async preflight: requestDevice runs in this call stack.
     try {
       _checkBrowser();
-      if (_chooser != null) {
+      if (_chooserPending) {
         throw _error(
           'requestDevice',
           'A chooser is already pending.',
@@ -180,8 +180,9 @@ class QuickBlueWeb extends QuickBluePlatform {
         throw ArgumentError.value(namePrefix);
       }
       final services = serviceUuids.map(_uuid).toList();
+      final acceptAll = services.isEmpty && namePrefix == null;
       final options = browser.RequestOptions.create(
-        filters: services.isEmpty && namePrefix == null
+        filters: acceptAll
             ? null
             : [
                 browser.BluetoothScanFilter.create(
@@ -189,13 +190,12 @@ class QuickBlueWeb extends QuickBluePlatform {
                   namePrefix: namePrefix,
                 ),
               ],
-        acceptAllDevices: services.isEmpty && namePrefix == null,
+        acceptAllDevices: acceptAll,
         optionalServices: optionalServices.map(_uuid).toList(),
       );
-      final token = Object();
-      _chooser = token;
+      _chooserPending = true;
       final pending = browser.Bluetooth.requestDevice(options).whenComplete(() {
-        if (identical(_chooser, token)) _chooser = null;
+        _chooserPending = false;
       });
       return _select(pending);
     } catch (error, stack) {
@@ -386,10 +386,9 @@ class QuickBlueWeb extends QuickBluePlatform {
       '${_uuid(service)}/${_uuid(characteristic)}';
   browser.WebBluetoothRemoteGATTCharacteristic _characteristic(
     _Session session,
-    String service,
-    String characteristic,
+    String key,
   ) {
-    final found = session.characteristics[_key(service, characteristic)];
+    final found = session.characteristics[key];
     if (found == null) {
       throw _error(
         'gatt',
@@ -470,7 +469,7 @@ class QuickBlueWeb extends QuickBluePlatform {
     final session = _session(deviceId);
     final value = await _bounded(
       'read',
-      _characteristic(session, service, characteristic).readValue(),
+      _characteristic(session, _key(service, characteristic)).readValue(),
       session: session,
     );
     return _bytes(value);
@@ -504,7 +503,7 @@ class QuickBlueWeb extends QuickBluePlatform {
     BleOutputProperty bleOutputProperty,
   ) async {
     final session = _session(deviceId);
-    final c = _characteristic(session, service, characteristic);
+    final c = _characteristic(session, _key(service, characteristic));
     // Bindings pass ArrayBuffer: copy a view so unrelated backing bytes cannot leak.
     final copy = Uint8List.fromList(value);
     await _bounded(
@@ -528,8 +527,10 @@ class QuickBlueWeb extends QuickBluePlatform {
       return;
     }
     final session = _session(deviceId);
-    final key = _key(service, characteristic);
-    final c = _characteristic(session, service, characteristic);
+    final serviceId = _uuid(service);
+    final characteristicId = _uuid(characteristic);
+    final key = '$serviceId/$characteristicId';
+    final c = _characteristic(session, key);
     if (bleInputProperty == BleInputProperty.disabled) {
       final callback = session.listeners.remove(key);
       if (callback != null) {
@@ -545,7 +546,6 @@ class QuickBlueWeb extends QuickBluePlatform {
       );
       return;
     }
-    if (session.listeners.containsKey(key)) return;
     if ((bleInputProperty == BleInputProperty.notification &&
             !c.properties.notify) ||
         (bleInputProperty == BleInputProperty.indication &&
@@ -555,6 +555,7 @@ class QuickBlueWeb extends QuickBluePlatform {
         'Requested subscription mode is not supported by this characteristic.',
       );
     }
+    if (session.listeners.containsKey(key)) return;
     void changed(web.Event event) {
       if (identical(_sessions[deviceId], session) &&
           session.listeners.containsKey(key)) {
@@ -562,8 +563,8 @@ class QuickBlueWeb extends QuickBluePlatform {
         if (value != null) {
           handleCharacteristicValueChanged(
             deviceId,
-            _uuid(service),
-            _uuid(characteristic),
+            serviceId,
+            characteristicId,
             _bytes(value),
           );
         }

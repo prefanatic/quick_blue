@@ -17,6 +17,8 @@ import subprocess
 import tempfile
 from urllib.parse import unquote, urljoin, urlparse
 
+import yaml
+
 PACKAGES = ('quick_blue_core', 'quick_blue_platform_interface', 'quick_blue_linux')
 FLUTTER_PACKAGES = (*PACKAGES, 'quick_blue', 'quick_blue_darwin', 'quick_blue_windows', 'quick_blue_web')
 
@@ -45,8 +47,12 @@ def inspect_graph(consumer, snapshot, expected_root='headless_consumer'):
         if package['name'] in PACKAGES and root.resolve() != (snapshot / package['name']).resolve():
             raise ValueError(f'Repository packages must use the matched snapshot: {root}')
         text = (root / 'pubspec.yaml').read_text()
-        if re.search(r'^\s+sdk:\s*flutter\s*$', text, re.M) or re.search(
-                r'^  flutter:\s*[^\s#].*$', text, re.M):
+        manifest = yaml.safe_load(text)
+        if 'flutter' in (manifest.get('environment') or {}) or any(
+            isinstance(spec, dict) and spec.get('sdk') == 'flutter'
+            for section in ('dependencies', 'dev_dependencies', 'dependency_overrides')
+            for spec in (manifest.get(section) or {}).values()
+        ):
             raise ValueError(f'Flutter SDK dependency/constraint: {root}')
         manifests[package['name']] = {'root': str(root), 'pubspec': text}
     for name in (*PACKAGES, 'plugin_platform_interface', 'bluez', 'dbus'):
@@ -96,7 +102,6 @@ def main():
     for name in names:
         dependencies = {
             'quick_blue_core': ('quick_blue_platform_interface',),
-            'quick_blue_platform_interface': (),
             'quick_blue_linux': ('quick_blue_core', 'quick_blue_platform_interface'),
         }.get(name, ())
         local_overrides = ('dependency_overrides:\n' + ''.join(

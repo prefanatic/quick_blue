@@ -6,6 +6,7 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.Devices.Radios.h>
+#include <winrt/Windows.Devices.Enumeration.h>
 #include <winrt/Windows.Devices.Bluetooth.h>
 #include <winrt/Windows.Devices.Bluetooth.Advertisement.h>
 #include <winrt/Windows.Devices.Bluetooth.GenericAttributeProfile.h>
@@ -257,6 +258,8 @@ EncodableMap parse_service_data(BluetoothLEAdvertisement advertisement) {
       value_start = 4;
     } else if (section.DataType() == kServiceData128BitUuid &&
                bytes.size() >= 16) {
+      // Service Data carries all 16 UUID octets least-significant first.
+      std::reverse(bytes.begin(), bytes.begin() + 16);
       winrt::guid guid;
       guid.Data1 = static_cast<uint32_t>(bytes[3]) |
                    (static_cast<uint32_t>(bytes[2]) << 8) |
@@ -303,6 +306,9 @@ FlutterError gatt_error(const std::string& operation,
 }
 
 struct BluetoothDeviceAgent {
+  const uint64_t address;
+  bool closed = false;
+  uint64_t revision = 0;
   BluetoothLEDevice device;
   GattSession gattSession{nullptr};
   winrt::event_token connectionStatusChangedToken;
@@ -311,16 +317,36 @@ struct BluetoothDeviceAgent {
   std::map<std::string, GattCharacteristic> gattCharacteristics;
   std::map<std::string, winrt::event_token> valueChangedTokens;
 
-  BluetoothDeviceAgent(BluetoothLEDevice device,
+  BluetoothDeviceAgent(uint64_t address,
+                       BluetoothLEDevice device,
                        GattSession gattSession,
                        winrt::event_token connectionStatusChangedToken,
                        winrt::event_token gattServicesChangedToken)
-      : device(device),
+      : address(address),
+        device(device),
         gattSession(gattSession),
         connectionStatusChangedToken(connectionStatusChangedToken),
         gattServicesChangedToken(gattServicesChangedToken) {}
 
   ~BluetoothDeviceAgent() { device = nullptr; }
+
+  void RemoveValueChangedHandler(const std::string& key,
+                                 const GattCharacteristic& characteristic) {
+    auto token = valueChangedTokens.find(key);
+    if (token == valueChangedTokens.end()) return;
+    characteristic.ValueChanged(token->second);
+    valueChangedTokens.erase(token);
+  }
+
+  void RemoveValueChangedHandlers() {
+    for (const auto& token : valueChangedTokens) {
+      const auto characteristic = gattCharacteristics.find(token.first);
+      if (characteristic != gattCharacteristics.end()) {
+        characteristic->second.ValueChanged(token.second);
+      }
+    }
+    valueChangedTokens.clear();
+  }
 
   IAsyncOperation<GattDeviceService> GetServiceAsync(std::string service) {
     service = normalize_bluetooth_uuid(service);
@@ -329,9 +355,14 @@ struct BluetoothDeviceAgent {
       co_return cached->second;
     }
 
+    const auto before = revision;
     auto serviceResult = co_await device.GetGattServicesAsync();
+    if (closed || before != revision) co_return nullptr;
     if (serviceResult.Status() != GattCommunicationStatus::Success) {
-      co_return nullptr;
+      if (serviceResult.Status() == GattCommunicationStatus::AccessDenied) {
+        throw winrt::hresult_access_denied();
+      }
+      throw winrt::hresult_error(E_FAIL, L"GATT lookup failed");
     }
 
     for (auto s : serviceResult.Services()) {
@@ -353,14 +384,20 @@ struct BluetoothDeviceAgent {
       co_return cached->second;
     }
 
+    const auto before = revision;
     auto gattService = co_await GetServiceAsync(service);
+    if (closed || before != revision) co_return nullptr;
     if (!gattService) {
       co_return nullptr;
     }
 
     auto characteristicResult = co_await gattService.GetCharacteristicsAsync();
+    if (closed || before != revision) co_return nullptr;
     if (characteristicResult.Status() != GattCommunicationStatus::Success) {
-      co_return nullptr;
+      if (characteristicResult.Status() == GattCommunicationStatus::AccessDenied) {
+        throw winrt::hresult_access_denied();
+      }
+      throw winrt::hresult_error(E_FAIL, L"GATT lookup failed");
     }
 
     for (auto c : characteristicResult.Characteristics()) {
@@ -392,38 +429,22 @@ class QuickBlueWindowsPlugin : public flutter::Plugin,
           PlatformBleInputProperty>;
 
   static ConnectionOwnership connection_ownership_;
-  QuickBlueWindowsPlugin* AttachConnection(uint64_t bluetooth_address,
-                                           bool* is_new);
-  bool OwnsConnection(uint64_t bluetooth_address);
-  bool IsConnectionHost(uint64_t bluetooth_address);
-  bool ReleaseConnection(uint64_t bluetooth_address);
   bool DetachConnection(uint64_t bluetooth_address);
-  std::vector<uint64_t> AttachedConnectionAddresses();
-  std::vector<QuickBlueWindowsPlugin*> ConnectionClients(
-      uint64_t bluetooth_address);
   void TransferConnection(uint64_t bluetooth_address,
                           QuickBlueWindowsPlugin* new_host);
-  winrt::fire_and_forget DisableNotifications(
-      uint64_t bluetooth_address,
+  static winrt::fire_and_forget DisableNotifications(
+      std::shared_ptr<BluetoothDeviceAgent> agent,
       std::vector<std::string> characteristic_keys);
-  std::optional<FlutterError> PrepareNotificationChange(
-      uint64_t bluetooth_address,
-      const std::string& key,
-      PlatformBleInputProperty property,
-      bool* needs_native_write,
-      QuickBlueWindowsPlugin** host);
-
-  winrt::fire_and_forget InitializeAsync();
-
-  ErrorOr<bool> IsBluetoothAvailable() override;
+  void IsBluetoothAvailable(std::function<void(ErrorOr<bool>)> result) override;
   std::optional<FlutterError> StartScan(
       const EncodableList* service_uuids,
       const EncodableMap* manufacturer_data,
       const int64_t* rssi,
       const PlatformWindowsScanOptions* options) override;
   std::optional<FlutterError> StopScan() override;
-  ErrorOr<EncodableList> ConnectedDeviceIds(
-      const EncodableList& service_uuids) override;
+  void ConnectedDeviceIds(
+      const EncodableList& service_uuids,
+      std::function<void(ErrorOr<EncodableList>)> result) override;
   std::optional<FlutterError> Connect(const std::string& device_id) override;
   std::optional<FlutterError> Disconnect(const std::string& device_id) override;
   void DiscoverServices(
@@ -438,7 +459,7 @@ class QuickBlueWindowsPlugin : public flutter::Plugin,
   void ReadValue(const std::string& device_id,
                  const std::string& service,
                  const std::string& characteristic,
-                 std::function<void(std::optional<FlutterError> reply)> result)
+                 std::function<void(ErrorOr<std::vector<uint8_t>> reply)> result)
       override;
   void WriteValue(const std::string& device_id,
                   const std::string& service,
@@ -462,7 +483,7 @@ class QuickBlueWindowsPlugin : public flutter::Plugin,
 
   std::unique_ptr<flutter::EventSink<EncodableValue>> scan_result_sink_;
 
-  Radio bluetoothRadio{nullptr};
+  std::shared_ptr<int> lifetime_ = std::make_shared<int>(0);
 
   BluetoothLEAdvertisementWatcher bluetoothLEWatcher{nullptr};
   winrt::event_token bluetoothLEWatcherReceivedToken;
@@ -474,34 +495,62 @@ class QuickBlueWindowsPlugin : public flutter::Plugin,
   bool MatchesScanFilters(BluetoothLEAdvertisementReceivedEventArgs args);
   void SendScanResult(BluetoothLEAdvertisementReceivedEventArgs args);
 
-  std::map<uint64_t, std::unique_ptr<BluetoothDeviceAgent>> connectedDevices{};
+  std::map<uint64_t, std::shared_ptr<BluetoothDeviceAgent>> connectedDevices{};
 
-  BluetoothDeviceAgent* FindConnectedDevice(const std::string& device_id);
+  std::shared_ptr<BluetoothDeviceAgent> FindConnectedDevice(uint64_t address);
+
+  template <typename Method, typename Reply, typename... Args>
+  void DispatchGatt(const std::string& device_id, Method method,
+                    const Reply& result, const Args&... args) {
+    try {
+      auto device = FindConnectedDevice(parse_bluetooth_address(device_id));
+      if (!device) {
+        result(illegal_argument("Unknown deviceId: " + device_id));
+        return;
+      }
+      // Keep the original reply available if dispatch throws synchronously.
+      (this->*method)(std::move(device), args..., result);
+    } catch (const std::exception& error) {
+      result(illegal_argument(error.what()));
+    }
+  }
+
   winrt::fire_and_forget ConnectAsync(uint64_t bluetoothAddress);
   void BluetoothLEDevice_ConnectionStatusChanged(BluetoothLEDevice sender,
                                                  IInspectable args);
   void BluetoothLEDevice_GattServicesChanged(BluetoothLEDevice sender,
                                              IInspectable args);
   bool CleanConnection(uint64_t bluetoothAddress);
+  // The coroutine owns both agent and reply. A retired operation must not
+  // publish into a replacement connection or a new service database.
+  template <typename Reply>
+  auto OperationGuard(const std::shared_ptr<BluetoothDeviceAgent>& agent,
+                      Reply& reply) {
+    return connection_ownership_.OperationGuard(
+        this, lifetime_, agent,
+        [this, agent] { return FindConnectedDevice(agent->address) == agent; },
+        [&reply] { reply(FlutterError("Cancelled", "GATT operation retired")); });
+  }
+
   winrt::fire_and_forget DiscoverServicesAsync(
-      BluetoothDeviceAgent& bluetoothDeviceAgent,
+      std::shared_ptr<BluetoothDeviceAgent> agent,
       std::function<void(std::optional<FlutterError> reply)> result);
   winrt::fire_and_forget SetNotifiableAsync(
-      BluetoothDeviceAgent& bluetoothDeviceAgent,
+      std::shared_ptr<BluetoothDeviceAgent> agent,
       std::string service,
       std::string characteristic,
       PlatformBleInputProperty bleInputProperty,
       std::function<void(std::optional<FlutterError> reply)> result);
   winrt::fire_and_forget RequestMtuAsync(
-      BluetoothDeviceAgent& bluetoothDeviceAgent,
+      std::shared_ptr<BluetoothDeviceAgent> agent,
       std::function<void(ErrorOr<int64_t> reply)> result);
   winrt::fire_and_forget ReadValueAsync(
-      BluetoothDeviceAgent& bluetoothDeviceAgent,
+      std::shared_ptr<BluetoothDeviceAgent> agent,
       std::string service,
       std::string characteristic,
-      std::function<void(std::optional<FlutterError> reply)> result);
+      std::function<void(ErrorOr<std::vector<uint8_t>> reply)> result);
   winrt::fire_and_forget WriteValueAsync(
-      BluetoothDeviceAgent& bluetoothDeviceAgent,
+      std::shared_ptr<BluetoothDeviceAgent> agent,
       std::string service,
       std::string characteristic,
       std::vector<uint8_t> value,
@@ -563,36 +612,15 @@ void QuickBlueWindowsPlugin::RegisterWithRegistrar(
 QuickBlueWindowsPlugin::QuickBlueWindowsPlugin(
     flutter::BinaryMessenger* binary_messenger)
     : binary_messenger_(binary_messenger),
-      flutter_api_(std::make_unique<QuickBlueFlutterApi>(binary_messenger)) {
-  InitializeAsync();
-}
+      flutter_api_(std::make_unique<QuickBlueFlutterApi>(binary_messenger)) {}
 
 QuickBlueWindowsPlugin::~QuickBlueWindowsPlugin() {
+  lifetime_.reset();
   StopScan();
-  for (const auto address : AttachedConnectionAddresses()) {
+  for (const auto address : connection_ownership_.DeviceIdsFor(this)) {
     DetachConnection(address);
   }
   QuickBlueApi::SetUp(binary_messenger_, nullptr);
-}
-
-QuickBlueWindowsPlugin* QuickBlueWindowsPlugin::AttachConnection(
-    uint64_t bluetooth_address,
-    bool* is_new) {
-  const auto attachment = connection_ownership_.Attach(bluetooth_address, this);
-  *is_new = attachment.is_new;
-  return attachment.host;
-}
-
-bool QuickBlueWindowsPlugin::OwnsConnection(uint64_t bluetooth_address) {
-  return connection_ownership_.Owns(bluetooth_address, this);
-}
-
-bool QuickBlueWindowsPlugin::IsConnectionHost(uint64_t bluetooth_address) {
-  return connection_ownership_.IsHost(bluetooth_address, this);
-}
-
-bool QuickBlueWindowsPlugin::ReleaseConnection(uint64_t bluetooth_address) {
-  return connection_ownership_.Release(bluetooth_address, this);
 }
 
 bool QuickBlueWindowsPlugin::DetachConnection(uint64_t bluetooth_address) {
@@ -606,20 +634,13 @@ bool QuickBlueWindowsPlugin::DetachConnection(uint64_t bluetooth_address) {
     TransferConnection(bluetooth_address, plan->new_host);
   }
   if (!plan->final_client && !plan->notifications_to_disable.empty()) {
-    plan->notification_host->DisableNotifications(
-        bluetooth_address, std::move(plan->notifications_to_disable));
+    const auto& devices = plan->notification_host->connectedDevices;
+    auto it = devices.find(bluetooth_address);
+    if (it != devices.end()) {
+      DisableNotifications(it->second, std::move(plan->notifications_to_disable));
+    }
   }
   return true;
-}
-
-std::vector<uint64_t>
-QuickBlueWindowsPlugin::AttachedConnectionAddresses() {
-  return connection_ownership_.DeviceIdsFor(this);
-}
-
-std::vector<QuickBlueWindowsPlugin*>
-QuickBlueWindowsPlugin::ConnectionClients(uint64_t bluetooth_address) {
-  return connection_ownership_.ClientsFor(bluetooth_address);
 }
 
 void QuickBlueWindowsPlugin::TransferConnection(
@@ -651,82 +672,55 @@ void QuickBlueWindowsPlugin::TransferConnection(
 }
 
 winrt::fire_and_forget QuickBlueWindowsPlugin::DisableNotifications(
-    uint64_t bluetooth_address,
+    std::shared_ptr<BluetoothDeviceAgent> agent,
     std::vector<std::string> characteristic_keys) {
-  try {
-    const auto device = connectedDevices.find(bluetooth_address);
-    if (device == connectedDevices.end()) {
-      co_return;
-    }
-    for (const auto& key : characteristic_keys) {
-      const auto characteristic = device->second->gattCharacteristics.find(key);
-      if (characteristic == device->second->gattCharacteristics.end()) {
-        continue;
-      }
-      const auto token = device->second->valueChangedTokens.find(key);
-      if (token != device->second->valueChangedTokens.end()) {
-        characteristic->second.ValueChanged(token->second);
-        device->second->valueChangedTokens.erase(token);
-      }
+  const auto revision = agent->revision;
+  for (const auto& key : characteristic_keys) {
+    if (agent->closed || agent->revision != revision) co_return;
+    const auto characteristic = agent->gattCharacteristics.find(key);
+    if (characteristic == agent->gattCharacteristics.end()) continue;
+    const auto ticket =
+        connection_ownership_.BeginNotificationCleanup(agent->address, key);
+    if (!ticket) continue;
+    bool success = false;
+    try {
+      agent->RemoveValueChangedHandler(key, characteristic->second);
       const auto status = co_await characteristic->second
           .WriteClientCharacteristicConfigurationDescriptorAsync(
               GattClientCharacteristicConfigurationDescriptorValue::None);
-      if (status != GattCommunicationStatus::Success) {
-        // A failed native unsubscribe must not be reported as success: the
-        // notification claim has already been removed at this point.
-        std::string message =
+      success = status == GattCommunicationStatus::Success;
+      if (!success) {
+        const auto message =
             "Failed to disable notifications for a detached engine (status " +
             std::to_string(static_cast<int>(status)) + ")\n";
         OutputDebugStringA(message.c_str());
       }
+    } catch (const winrt::hresult_error& error) {
+      OutputDebugString(error.message().c_str());
     }
-  } catch (const winrt::hresult_error& error) {
-    OutputDebugString(L"Failed to disable detached engine notifications: ");
-    OutputDebugString(error.message().c_str());
-    OutputDebugString(L"\n");
+    connection_ownership_.FinishNotificationChange(
+        agent->address, key, ticket, success);
   }
 }
 
-std::optional<FlutterError>
-QuickBlueWindowsPlugin::PrepareNotificationChange(
-    uint64_t bluetooth_address,
-    const std::string& key,
-    PlatformBleInputProperty property,
-    bool* needs_native_write,
-    QuickBlueWindowsPlugin** host) {
-  const auto update = connection_ownership_.UpdateNotificationClaim(
-      bluetooth_address, key, this, property,
-      PlatformBleInputProperty::kDisabled);
-  switch (update.status) {
-    case ConnectionOwnership::NotificationClaimStatus::kNotAttached:
-      return illegal_argument("Unknown deviceId: " +
-                              std::to_string(bluetooth_address));
-    case ConnectionOwnership::NotificationClaimStatus::kConflicting:
-      return FlutterError(
-          "InvalidState",
-          "Another Flutter engine configured this characteristic differently");
-    case ConnectionOwnership::NotificationClaimStatus::kAccepted:
-      *host = update.host;
-      *needs_native_write = update.needs_native_write;
-      return std::nullopt;
-  }
-  return std::nullopt;
-}
-
-winrt::fire_and_forget QuickBlueWindowsPlugin::InitializeAsync() {
+winrt::fire_and_forget QueryAvailability(
+    std::function<void(ErrorOr<bool>)> result) {
   try {
-    auto bluetoothAdapter = co_await BluetoothAdapter::GetDefaultAsync();
-    if (!bluetoothAdapter) {
+    auto adapter = co_await BluetoothAdapter::GetDefaultAsync();
+    if (!adapter) {
+      result(false);
       co_return;
     }
-    bluetoothRadio = co_await bluetoothAdapter.GetRadioAsync();
+    auto radio = co_await adapter.GetRadioAsync();
+    result(radio && radio.State() == RadioState::On);
   } catch (const winrt::hresult_error&) {
-    bluetoothRadio = nullptr;
+    result(false);
   }
 }
 
-ErrorOr<bool> QuickBlueWindowsPlugin::IsBluetoothAvailable() {
-  return bluetoothRadio && bluetoothRadio.State() == RadioState::On;
+void QuickBlueWindowsPlugin::IsBluetoothAvailable(
+    std::function<void(ErrorOr<bool>)> result) {
+  QueryAvailability(std::move(result));
 }
 
 std::optional<FlutterError> QuickBlueWindowsPlugin::StartScan(
@@ -789,55 +783,57 @@ std::optional<FlutterError> QuickBlueWindowsPlugin::StopScan() {
   return std::nullopt;
 }
 
-ErrorOr<EncodableList> QuickBlueWindowsPlugin::ConnectedDeviceIds(
-    const EncodableList& service_uuids) {
-  std::set<std::string> normalizedServiceUuids;
-  for (const auto& service_uuid : service_uuids) {
-    normalizedServiceUuids.insert(
-        normalize_bluetooth_uuid(std::get<std::string>(service_uuid)));
-  }
-
-  EncodableList deviceIds;
-  for (const auto address : AttachedConnectionAddresses()) {
-    auto* device = FindConnectedDevice(std::to_string(address));
-    if (device == nullptr) {
-      continue;
-    }
-    if (!normalizedServiceUuids.empty()) {
-      std::set<std::string> connectedServiceUuids;
-      for (const auto& service : device->gattServices) {
-        connectedServiceUuids.insert(service.first);
-      }
-      if (!std::includes(connectedServiceUuids.begin(),
-                         connectedServiceUuids.end(),
-                         normalizedServiceUuids.begin(),
-                         normalizedServiceUuids.end())) {
+winrt::fire_and_forget QueryConnectedDevices(
+    std::set<std::string> required,
+    std::function<void(ErrorOr<EncodableList>)> result) {
+  using winrt::Windows::Devices::Enumeration::DeviceInformation;
+  try {
+    auto selector = BluetoothLEDevice::GetDeviceSelectorFromConnectionStatus(
+        BluetoothConnectionStatus::Connected);
+    auto devices = co_await DeviceInformation::FindAllAsync(selector);
+    EncodableList ids;
+    for (auto info : devices) {
+      auto device = co_await BluetoothLEDevice::FromIdAsync(info.Id());
+      if (!device || device.ConnectionStatus() != BluetoothConnectionStatus::Connected) {
         continue;
       }
+      if (!required.empty()) {
+        auto services = co_await device.GetGattServicesAsync();
+        if (services.Status() != GattCommunicationStatus::Success) {
+          result(gatt_error("ConnectedDeviceIds", services.Status()));
+          co_return;
+        }
+        auto missing = required;
+        for (auto service : services.Services()) {
+          missing.erase(to_uuidstr(service.Uuid()));
+        }
+        if (!missing.empty()) continue;
+      }
+      ids.emplace_back(std::to_string(device.BluetoothAddress()));
     }
-
-    deviceIds.push_back(EncodableValue(std::to_string(address)));
+    result(ids);
+  } catch (const winrt::hresult_error& error) {
+    result(FlutterError("ConnectedDeviceIdsFailed", winrt::to_string(error.message())));
   }
-  return deviceIds;
+}
+
+void QuickBlueWindowsPlugin::ConnectedDeviceIds(
+    const EncodableList& service_uuids,
+    std::function<void(ErrorOr<EncodableList>)> result) {
+  std::set<std::string> required;
+  for (const auto& value : service_uuids) {
+    required.insert(normalize_bluetooth_uuid(std::get<std::string>(value)));
+  }
+  QueryConnectedDevices(std::move(required), std::move(result));
 }
 
 std::optional<FlutterError> QuickBlueWindowsPlugin::Connect(
     const std::string& device_id) {
   try {
     const auto address = parse_bluetooth_address(device_id);
-    if (OwnsConnection(address)) {
-      if (FindConnectedDevice(device_id) != nullptr) {
-        flutter_api_->OnConnectionStateChange(
-            PlatformConnectionStateChange(device_id,
-                                          PlatformConnectionState::kConnected,
-                                          PlatformGattStatus::kSuccess),
-            []() {}, [](const FlutterError&) {});
-      }
-      return std::nullopt;
-    }
-    bool is_new = false;
-    auto* host = AttachConnection(address, &is_new);
-    if (is_new) {
+    const auto attachment = connection_ownership_.Attach(address, this);
+    auto* host = attachment.host;
+    if (attachment.is_new) {
       ConnectAsync(address);
     } else if (host->connectedDevices.find(address) !=
                host->connectedDevices.end()) {
@@ -871,9 +867,8 @@ std::optional<FlutterError> QuickBlueWindowsPlugin::Disconnect(
   }
 }
 
-BluetoothDeviceAgent* QuickBlueWindowsPlugin::FindConnectedDevice(
-    const std::string& device_id) {
-  const auto address = parse_bluetooth_address(device_id);
+std::shared_ptr<BluetoothDeviceAgent> QuickBlueWindowsPlugin::FindConnectedDevice(
+    uint64_t address) {
   const auto host = connection_ownership_.HostFor(address, this);
   if (!host.has_value()) {
     return nullptr;
@@ -882,22 +877,13 @@ BluetoothDeviceAgent* QuickBlueWindowsPlugin::FindConnectedDevice(
   if (it == (*host)->connectedDevices.end()) {
     return nullptr;
   }
-  return it->second.get();
+  return it->second;
 }
 
 void QuickBlueWindowsPlugin::DiscoverServices(
     const std::string& device_id,
     std::function<void(std::optional<FlutterError> reply)> result) {
-  try {
-    auto* device = FindConnectedDevice(device_id);
-    if (!device) {
-      result(illegal_argument("Unknown deviceId: " + device_id));
-      return;
-    }
-    DiscoverServicesAsync(*device, std::move(result));
-  } catch (const std::exception& error) {
-    result(illegal_argument(error.what()));
-  }
+  DispatchGatt(device_id, &QuickBlueWindowsPlugin::DiscoverServicesAsync, result);
 }
 
 void QuickBlueWindowsPlugin::SetNotifiable(
@@ -906,34 +892,17 @@ void QuickBlueWindowsPlugin::SetNotifiable(
     const std::string& characteristic,
     const PlatformBleInputProperty& ble_input_property,
     std::function<void(std::optional<FlutterError> reply)> result) {
-  try {
-    auto* device = FindConnectedDevice(device_id);
-    if (!device) {
-      result(illegal_argument("Unknown deviceId: " + device_id));
-      return;
-    }
-    SetNotifiableAsync(*device, service, characteristic, ble_input_property,
-                       std::move(result));
-  } catch (const std::exception& error) {
-    result(illegal_argument(error.what()));
-  }
+  DispatchGatt(device_id, &QuickBlueWindowsPlugin::SetNotifiableAsync, result,
+               service, characteristic, ble_input_property);
 }
 
 void QuickBlueWindowsPlugin::ReadValue(
     const std::string& device_id,
     const std::string& service,
     const std::string& characteristic,
-    std::function<void(std::optional<FlutterError> reply)> result) {
-  try {
-    auto* device = FindConnectedDevice(device_id);
-    if (!device) {
-      result(illegal_argument("Unknown deviceId: " + device_id));
-      return;
-    }
-    ReadValueAsync(*device, service, characteristic, std::move(result));
-  } catch (const std::exception& error) {
-    result(illegal_argument(error.what()));
-  }
+    std::function<void(ErrorOr<std::vector<uint8_t>> reply)> result) {
+  DispatchGatt(device_id, &QuickBlueWindowsPlugin::ReadValueAsync, result,
+               service, characteristic);
 }
 
 void QuickBlueWindowsPlugin::WriteValue(
@@ -943,17 +912,8 @@ void QuickBlueWindowsPlugin::WriteValue(
     const std::vector<uint8_t>& value,
     const PlatformBleOutputProperty& ble_output_property,
     std::function<void(std::optional<FlutterError> reply)> result) {
-  try {
-    auto* device = FindConnectedDevice(device_id);
-    if (!device) {
-      result(illegal_argument("Unknown deviceId: " + device_id));
-      return;
-    }
-    WriteValueAsync(*device, service, characteristic, value, ble_output_property,
-                    std::move(result));
-  } catch (const std::exception& error) {
-    result(illegal_argument(error.what()));
-  }
+  DispatchGatt(device_id, &QuickBlueWindowsPlugin::WriteValueAsync, result,
+               service, characteristic, value, ble_output_property);
 }
 
 void QuickBlueWindowsPlugin::RequestMtu(
@@ -961,16 +921,7 @@ void QuickBlueWindowsPlugin::RequestMtu(
     int64_t expected_mtu,
     std::function<void(ErrorOr<int64_t> reply)> result) {
   (void)expected_mtu;
-  try {
-    auto* device = FindConnectedDevice(device_id);
-    if (!device) {
-      result(illegal_argument("Unknown deviceId: " + device_id));
-      return;
-    }
-    RequestMtuAsync(*device, std::move(result));
-  } catch (const std::exception& error) {
-    result(illegal_argument(error.what()));
-  }
+  DispatchGatt(device_id, &QuickBlueWindowsPlugin::RequestMtuAsync, result);
 }
 
 bool QuickBlueWindowsPlugin::MatchesScanFilters(
@@ -982,8 +933,7 @@ bool QuickBlueWindowsPlugin::MatchesScanFilters(
   if (!serviceUuidFilter.empty()) {
     bool matched = false;
     for (const auto& service_uuid : args.Advertisement().ServiceUuids()) {
-      if (serviceUuidFilter.count(normalize_bluetooth_uuid(to_uuidstr(service_uuid))) >
-          0) {
+      if (serviceUuidFilter.count(to_uuidstr(service_uuid)) > 0) {
         matched = true;
         break;
       }
@@ -1000,10 +950,9 @@ bool QuickBlueWindowsPlugin::MatchesScanFilters(
         continue;
       }
       auto data = to_bytevc(manufacturer_data.Data());
-      matched = filter.second.empty() ||
-                (data.size() >= filter.second.size() &&
-                 std::equal(filter.second.begin(), filter.second.end(),
-                            data.begin()));
+      matched = data.size() >= filter.second.size() &&
+                std::equal(filter.second.begin(), filter.second.end(),
+                           data.begin());
       if (matched) {
         break;
       }
@@ -1078,36 +1027,46 @@ QuickBlueWindowsPlugin::OnCancelInternal(const EncodableValue* arguments) {
 
 winrt::fire_and_forget QuickBlueWindowsPlugin::ConnectAsync(
     uint64_t bluetoothAddress) {
+  const auto attempt = connection_ownership_.BeginConnect(bluetoothAddress, this);
+  const std::weak_ptr<int> lifetime = lifetime_;
+  const auto current = [this, lifetime, bluetoothAddress, attempt] {
+    return !lifetime.expired() &&
+           connection_ownership_.IsCurrent(bluetoothAddress, this, attempt);
+  };
+  const auto fail = [this, current, bluetoothAddress] {
+    if (!current()) return;
+    SendConnectionState(std::to_string(bluetoothAddress),
+                        PlatformConnectionState::kDisconnected,
+                        PlatformGattStatus::kFailure);
+    connection_ownership_.Release(bluetoothAddress, this);
+  };
+  if (!current()) co_return;
   try {
     auto device = co_await BluetoothLEDevice::FromBluetoothAddressAsync(
         bluetoothAddress);
+    if (!current()) co_return;
     if (!device) {
-      if (IsConnectionHost(bluetoothAddress)) {
-        SendConnectionState(std::to_string(bluetoothAddress),
-                            PlatformConnectionState::kDisconnected,
-                            PlatformGattStatus::kFailure);
-        ReleaseConnection(bluetoothAddress);
-      }
+      fail();
       co_return;
     }
 
     auto gattSession = co_await GattSession::FromDeviceIdAsync(
         device.BluetoothDeviceId());
+    if (!current()) co_return;
     if (gattSession) {
       gattSession.MaintainConnection(true);
     }
 
     auto servicesResult = co_await device.GetGattServicesAsync();
+    if (!current()) {
+      if (gattSession) gattSession.MaintainConnection(false);
+      co_return;
+    }
     if (servicesResult.Status() != GattCommunicationStatus::Success) {
       if (gattSession) {
         gattSession.MaintainConnection(false);
       }
-      if (IsConnectionHost(bluetoothAddress)) {
-        SendConnectionState(std::to_string(bluetoothAddress),
-                            PlatformConnectionState::kDisconnected,
-                            PlatformGattStatus::kFailure);
-        ReleaseConnection(bluetoothAddress);
-      }
+      fail();
       co_return;
     }
 
@@ -1115,7 +1074,7 @@ winrt::fire_and_forget QuickBlueWindowsPlugin::ConnectAsync(
         {this, &QuickBlueWindowsPlugin::BluetoothLEDevice_ConnectionStatusChanged});
     auto gattServicesChangedToken = device.GattServicesChanged(
         {this, &QuickBlueWindowsPlugin::BluetoothLEDevice_GattServicesChanged});
-    if (!OwnsConnection(bluetoothAddress)) {
+    if (!current()) {
       if (gattSession) {
         gattSession.MaintainConnection(false);
       }
@@ -1123,32 +1082,29 @@ winrt::fire_and_forget QuickBlueWindowsPlugin::ConnectAsync(
       device.GattServicesChanged(gattServicesChangedToken);
       co_return;
     }
-    connectedDevices[bluetoothAddress] = std::make_unique<BluetoothDeviceAgent>(
-        device, gattSession, connectionStatusChangedToken,
+    connectedDevices[bluetoothAddress] = std::make_shared<BluetoothDeviceAgent>(
+        bluetoothAddress, device, gattSession, connectionStatusChangedToken,
         gattServicesChangedToken);
 
     SendConnectionState(std::to_string(bluetoothAddress),
                         PlatformConnectionState::kConnected,
                         PlatformGattStatus::kSuccess);
   } catch (const winrt::hresult_error&) {
-    if (IsConnectionHost(bluetoothAddress)) {
-      SendConnectionState(std::to_string(bluetoothAddress),
-                          PlatformConnectionState::kDisconnected,
-                          PlatformGattStatus::kFailure);
-      ReleaseConnection(bluetoothAddress);
-    }
+    fail();
   }
 }
 
 void QuickBlueWindowsPlugin::BluetoothLEDevice_ConnectionStatusChanged(
     BluetoothLEDevice sender, IInspectable args) {
   (void)args;
+  auto current = connectedDevices.find(sender.BluetoothAddress());
+  if (current == connectedDevices.end() || current->second->device != sender) return;
   if (sender.ConnectionStatus() == BluetoothConnectionStatus::Disconnected) {
     SendConnectionState(std::to_string(sender.BluetoothAddress()),
                         PlatformConnectionState::kDisconnected,
                         PlatformGattStatus::kSuccess);
     CleanConnection(sender.BluetoothAddress());
-    ReleaseConnection(sender.BluetoothAddress());
+    connection_ownership_.Release(sender.BluetoothAddress(), this);
   }
 }
 
@@ -1161,14 +1117,10 @@ void QuickBlueWindowsPlugin::BluetoothLEDevice_GattServicesChanged(
     return;
   }
 
-  for (auto& token : agent->second->valueChangedTokens) {
-    const auto characteristic =
-        agent->second->gattCharacteristics.find(token.first);
-    if (characteristic != agent->second->gattCharacteristics.end()) {
-      characteristic->second.ValueChanged(token.second);
-    }
-  }
-  agent->second->valueChangedTokens.clear();
+  if (agent->second->device != sender) return;
+  ++agent->second->revision;
+  connection_ownership_.InvalidateNotifications(address, this);
+  agent->second->RemoveValueChangedHandlers();
   agent->second->gattCharacteristics.clear();
   agent->second->gattServices.clear();
   SendGattServicesChanged(std::to_string(address));
@@ -1181,6 +1133,7 @@ bool QuickBlueWindowsPlugin::CleanConnection(uint64_t bluetoothAddress) {
   }
 
   auto deviceAgent = std::move(node.mapped());
+  deviceAgent->closed = true;
   if (deviceAgent->gattSession) {
     deviceAgent->gattSession.MaintainConnection(false);
   }
@@ -1188,28 +1141,26 @@ bool QuickBlueWindowsPlugin::CleanConnection(uint64_t bluetoothAddress) {
       deviceAgent->connectionStatusChangedToken);
   deviceAgent->device.GattServicesChanged(
       deviceAgent->gattServicesChangedToken);
-  for (auto& tokenPair : deviceAgent->valueChangedTokens) {
-    auto characteristic = deviceAgent->gattCharacteristics.find(tokenPair.first);
-    if (characteristic != deviceAgent->gattCharacteristics.end()) {
-      characteristic->second.ValueChanged(tokenPair.second);
-    }
-  }
+  deviceAgent->RemoveValueChangedHandlers();
   return true;
 }
 
 winrt::fire_and_forget QuickBlueWindowsPlugin::DiscoverServicesAsync(
-    BluetoothDeviceAgent& bluetoothDeviceAgent,
+    std::shared_ptr<BluetoothDeviceAgent> agent,
     std::function<void(std::optional<FlutterError> reply)> result) {
+  const auto current = OperationGuard(agent, result);
   try {
-    auto serviceResult = co_await bluetoothDeviceAgent.device.GetGattServicesAsync();
+    auto serviceResult = co_await agent->device.GetGattServicesAsync();
+    if (!current()) co_return;
     if (serviceResult.Status() != GattCommunicationStatus::Success) {
       result(gatt_error("DiscoverServices", serviceResult.Status()));
       co_return;
     }
 
     for (auto s : serviceResult.Services()) {
-      bluetoothDeviceAgent.gattServices.insert_or_assign(to_uuidstr(s.Uuid()), s);
+      agent->gattServices.insert_or_assign(to_uuidstr(s.Uuid()), s);
       auto characteristicResult = co_await s.GetCharacteristicsAsync();
+      if (!current()) co_return;
       EncodableList characteristics;
       if (characteristicResult.Status() == GattCommunicationStatus::Success) {
         for (auto c : characteristicResult.Characteristics()) {
@@ -1221,28 +1172,31 @@ winrt::fire_and_forget QuickBlueWindowsPlugin::DiscoverServicesAsync(
         co_return;
       }
       SendServiceDiscovered(
-          std::to_string(bluetoothDeviceAgent.device.BluetoothAddress()),
+          std::to_string(agent->address),
           to_uuidstr(s.Uuid()), characteristics);
     }
 
     SendServiceDiscoveryComplete(
-        std::to_string(bluetoothDeviceAgent.device.BluetoothAddress()));
+        std::to_string(agent->address));
     result(std::nullopt);
   } catch (const winrt::hresult_error&) {
+    if (!current()) co_return;
     result(FlutterError("DiscoverServicesFailed", "Service discovery failed."));
   }
 }
 
 winrt::fire_and_forget QuickBlueWindowsPlugin::RequestMtuAsync(
-    BluetoothDeviceAgent& bluetoothDeviceAgent,
+    std::shared_ptr<BluetoothDeviceAgent> agent,
     std::function<void(ErrorOr<int64_t> reply)> result) {
+  const auto current = OperationGuard(agent, result);
   try {
-    auto gattSession = bluetoothDeviceAgent.gattSession;
+    auto gattSession = agent->gattSession;
     if (!gattSession) {
       gattSession = co_await GattSession::FromDeviceIdAsync(
-          bluetoothDeviceAgent.device.BluetoothDeviceId());
+          agent->device.BluetoothDeviceId());
+      if (!current()) co_return;
       // Cache the session so later requests reuse it instead of recreating it.
-      bluetoothDeviceAgent.gattSession = gattSession;
+      agent->gattSession = gattSession;
     }
     if (!gattSession) {
       result(FlutterError("RequestMtuFailed", "Unable to create GATT session."));
@@ -1250,38 +1204,55 @@ winrt::fire_and_forget QuickBlueWindowsPlugin::RequestMtuAsync(
     }
     result(static_cast<int64_t>(gattSession.MaxPduSize()));
   } catch (const winrt::hresult_error& error) {
+    if (!current()) co_return;
     result(FlutterError("RequestMtuFailed", winrt::to_string(error.message())));
   }
 }
 
 winrt::fire_and_forget QuickBlueWindowsPlugin::SetNotifiableAsync(
-    BluetoothDeviceAgent& bluetoothDeviceAgent,
+    std::shared_ptr<BluetoothDeviceAgent> agent,
     std::string service,
     std::string characteristic,
     PlatformBleInputProperty bleInputProperty,
     std::function<void(std::optional<FlutterError> reply)> result) {
+  const auto address = agent->address;
+  const auto revision = agent->revision;
+  const auto current = OperationGuard(agent, result);
+  std::string cache_key;
+  uint64_t ticket = 0;
+  bool written = false;
+  // Settle the native transition even when the caller has gone away.
+  const auto finish = [&](bool listener_ready) {
+    if (!ticket) return false;
+    const bool accepted = connection_ownership_.FinishNotificationChange(
+        address, cache_key, ticket, written, listener_ready);
+    ticket = 0;
+    if (!accepted && !agent->closed && revision == agent->revision) {
+      DisableNotifications(agent, {cache_key});
+    }
+    return accepted;
+  };
   try {
-    auto gattCharacteristic = co_await bluetoothDeviceAgent.GetCharacteristicAsync(
+    cache_key = characteristic_cache_key(service, characteristic);
+    auto gattCharacteristic = co_await agent->GetCharacteristicAsync(
         service, characteristic);
+    if (!current()) co_return;
     if (!gattCharacteristic) {
       result(illegal_argument("Unknown characteristic: " + characteristic));
       co_return;
     }
 
-    const auto cache_key = characteristic_cache_key(service, characteristic);
-    bool needs_native_write = false;
-    QuickBlueWindowsPlugin* event_host = nullptr;
-    const auto claim_error = PrepareNotificationChange(
-        bluetoothDeviceAgent.device.BluetoothAddress(), cache_key,
-        bleInputProperty, &needs_native_write, &event_host);
-    if (claim_error) {
-      result(claim_error);
+    const auto update = connection_ownership_.UpdateNotificationClaim(
+        address, cache_key, this, bleInputProperty, PlatformBleInputProperty::kDisabled);
+    if (update.status != ConnectionOwnership::NotificationClaimStatus::kAccepted) {
+      result(FlutterError("InvalidState", "Notification change pending, conflicting or detached"));
       co_return;
     }
-    if (!needs_native_write) {
+    if (!update.needs_native_write) {
       result(std::nullopt);
       co_return;
     }
+    ticket = update.ticket;
 
     auto descriptorValue =
         bleInputProperty == PlatformBleInputProperty::kNotification
@@ -1292,76 +1263,97 @@ winrt::fire_and_forget QuickBlueWindowsPlugin::SetNotifiableAsync(
     auto writeDescriptorStatus =
         co_await gattCharacteristic
             .WriteClientCharacteristicConfigurationDescriptorAsync(descriptorValue);
-    if (writeDescriptorStatus != GattCommunicationStatus::Success) {
-      OutputDebugString((L"WriteClientCharacteristicConfigurationDescriptorAsync " +
-                         winrt::to_hstring((int32_t)writeDescriptorStatus) +
-                         L"\n")
-                            .c_str());
+    written = writeDescriptorStatus == GattCommunicationStatus::Success;
+    if (!written) {
+      finish(false);
+      if (!current()) co_return;
       result(gatt_error("SetNotifiable", writeDescriptorStatus));
       co_return;
     }
 
+    // Remove the old token even if the disabling caller has detached.
+    if (!agent->closed && agent->revision == revision) {
+      agent->RemoveValueChangedHandler(cache_key, gattCharacteristic);
+    }
+    if (!current()) {
+      finish(false);
+      co_return;
+    }
     if (bleInputProperty != PlatformBleInputProperty::kDisabled) {
-      auto existing_token =
-          bluetoothDeviceAgent.valueChangedTokens.find(cache_key);
-      if (existing_token != bluetoothDeviceAgent.valueChangedTokens.end()) {
-        gattCharacteristic.ValueChanged(existing_token->second);
+      auto* host = connection_ownership_.HostFor(address, this).value_or(nullptr);
+      if (!host) {
+        finish(false);
+        result(FlutterError("Cancelled", "Notification owner detached"));
+        co_return;
       }
-      bluetoothDeviceAgent.valueChangedTokens[cache_key] =
-          gattCharacteristic.ValueChanged(
-              {event_host,
-               &QuickBlueWindowsPlugin::GattCharacteristic_ValueChanged});
-    } else {
-      auto token = bluetoothDeviceAgent.valueChangedTokens.find(cache_key);
-      if (token != bluetoothDeviceAgent.valueChangedTokens.end()) {
-        gattCharacteristic.ValueChanged(token->second);
-        bluetoothDeviceAgent.valueChangedTokens.erase(token);
-      }
+      agent->valueChangedTokens[cache_key] = gattCharacteristic.ValueChanged(
+          {host, &QuickBlueWindowsPlugin::GattCharacteristic_ValueChanged});
+    }
+    if (!finish(true)) {
+      if (!current()) co_return;
+      result(FlutterError("Cancelled", "Notification claim retired"));
+      co_return;
     }
     result(std::nullopt);
+  } catch (const winrt::hresult_access_denied&) {
+    finish(false);
+    if (!current()) co_return;
+    result(gatt_error("SetNotifiable", GattCommunicationStatus::AccessDenied));
   } catch (const winrt::hresult_error& error) {
+    finish(false);
+    if (!current()) co_return;
     result(FlutterError("SetNotifiableFailed", winrt::to_string(error.message())));
   }
 }
 
 winrt::fire_and_forget QuickBlueWindowsPlugin::ReadValueAsync(
-    BluetoothDeviceAgent& bluetoothDeviceAgent,
+    std::shared_ptr<BluetoothDeviceAgent> agent,
     std::string service,
     std::string characteristic,
-    std::function<void(std::optional<FlutterError> reply)> result) {
+    std::function<void(ErrorOr<std::vector<uint8_t>> reply)> result) {
+  const auto current = OperationGuard(agent, result);
   try {
-    auto gattCharacteristic = co_await bluetoothDeviceAgent.GetCharacteristicAsync(
+    auto gattCharacteristic = co_await agent->GetCharacteristicAsync(
         service, characteristic);
+    if (!current()) co_return;
     if (!gattCharacteristic) {
       result(illegal_argument("Unknown characteristic: " + characteristic));
       co_return;
     }
 
     auto readValueResult = co_await gattCharacteristic.ReadValueAsync();
+    if (!current()) co_return;
     if (readValueResult.Status() != GattCommunicationStatus::Success) {
       result(gatt_error("ReadValue", readValueResult.Status()));
       co_return;
     }
+    auto bytes = to_bytevc(readValueResult.Value());
     SendCharacteristicValue(
-        std::to_string(gattCharacteristic.Service().Device().BluetoothAddress()),
+        std::to_string(agent->address),
         to_uuidstr(gattCharacteristic.Service().Uuid()),
-        to_uuidstr(gattCharacteristic.Uuid()), to_bytevc(readValueResult.Value()));
-    result(std::nullopt);
+        to_uuidstr(gattCharacteristic.Uuid()), bytes);
+    result(bytes);
+  } catch (const winrt::hresult_access_denied&) {
+    if (!current()) co_return;
+    result(gatt_error("ReadValue", GattCommunicationStatus::AccessDenied));
   } catch (const winrt::hresult_error& error) {
+    if (!current()) co_return;
     result(FlutterError("ReadValueFailed", winrt::to_string(error.message())));
   }
 }
 
 winrt::fire_and_forget QuickBlueWindowsPlugin::WriteValueAsync(
-    BluetoothDeviceAgent& bluetoothDeviceAgent,
+    std::shared_ptr<BluetoothDeviceAgent> agent,
     std::string service,
     std::string characteristic,
     std::vector<uint8_t> value,
     PlatformBleOutputProperty bleOutputProperty,
     std::function<void(std::optional<FlutterError> reply)> result) {
+  const auto current = OperationGuard(agent, result);
   try {
-    auto gattCharacteristic = co_await bluetoothDeviceAgent.GetCharacteristicAsync(
+    auto gattCharacteristic = co_await agent->GetCharacteristicAsync(
         service, characteristic);
+    if (!current()) co_return;
     if (!gattCharacteristic) {
       result(illegal_argument("Unknown characteristic: " + characteristic));
       co_return;
@@ -1372,12 +1364,17 @@ winrt::fire_and_forget QuickBlueWindowsPlugin::WriteValueAsync(
                            : GattWriteOption::WriteWithResponse;
     auto writeValueStatus =
         co_await gattCharacteristic.WriteValueAsync(from_bytevc(value), writeOption);
+    if (!current()) co_return;
     if (writeValueStatus != GattCommunicationStatus::Success) {
       result(gatt_error("WriteValue", writeValueStatus));
       co_return;
     }
     result(std::nullopt);
+  } catch (const winrt::hresult_access_denied&) {
+    if (!current()) co_return;
+    result(gatt_error("WriteValue", GattCommunicationStatus::AccessDenied));
   } catch (const winrt::hresult_error& error) {
+    if (!current()) co_return;
     result(FlutterError("WriteValueFailed", winrt::to_string(error.message())));
   }
 }
@@ -1390,18 +1387,14 @@ void QuickBlueWindowsPlugin::GattCharacteristic_ValueChanged(
       to_bytevc(args.CharacteristicValue()));
 }
 
-/// Fans an event out to every engine currently sharing [deviceId]'s connection.
-///
-/// All five Send* helpers below are the same operation: resolve the clients once
-/// and invoke a generated FlutterApi method whose reply this plugin ignores
-/// (events are fire-and-forget, and a missing Dart listener is not an error).
-/// Keeping the loop, the address parsing and the empty reply/error lambdas here
-/// means a new event is one line instead of a copied loop.
+// Event replies are ignored because a missing Dart listener is expected
+// during engine teardown.
 template <typename Send>
 void QuickBlueWindowsPlugin::BroadcastToConnectionClients(
     const std::string& deviceId,
     Send&& send) {
-  const auto clients = ConnectionClients(parse_bluetooth_address(deviceId));
+  const auto clients =
+      connection_ownership_.ClientsFor(parse_bluetooth_address(deviceId));
   for (auto* client : clients) {
     send(*client->flutter_api_);
   }

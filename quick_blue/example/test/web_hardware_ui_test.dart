@@ -13,6 +13,48 @@ import 'package:quick_blue_example/web_bluetooth_hardware.dart';
 external JSAny? evaluate(JSString source);
 
 void main() {
+  for (final edit in [true, false]) {
+    testWidgets('write approval expires on ${edit ? "edit" : "selection"}', (
+      tester,
+    ) async {
+      evaluate(
+        """Object.defineProperty(navigator, 'bluetooth', {configurable:true,
+        value:{requestDevice:()=>Promise.reject(new DOMException('fixture','NotAllowedError'))}});"""
+            .toJS,
+      );
+      QuickBluePlatform.instance = QuickBlueWeb();
+      await tester.pumpWidget(const MaterialApp(home: HardwarePage()));
+      final field = find.byType(TextField);
+      final controller = tester.widget<TextField>(field).controller!;
+      final p = jsonDecode(controller.text) as Map<String, dynamic>;
+      for (final key in ['adapter', 'peripheral', 'firmware']) {
+        p[key] = 'fixture';
+      }
+      p['writeCharacteristic'] = '2a19';
+      p['safeWrite'] = [1];
+      controller.text = jsonEncode(p);
+      await tester.pump();
+      final checkbox = find.byType(Checkbox);
+      await tester.ensureVisible(checkbox);
+      await tester.tap(checkbox);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Checkbox>(checkbox).value, isTrue);
+      if (edit) {
+        p['safeWrite'] = [2];
+        await tester.enterText(field, jsonEncode(p));
+      } else {
+        final button = find.text('Select device and run loops');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(tester.widget<Checkbox>(checkbox).value, isFalse);
+    });
+  }
+
   for (final standalone in [false, true]) {
     testWidgets(
       'explicit name-only selection preserves optional services ($standalone)',
