@@ -13,6 +13,7 @@
 - Drain Linux L2CAP receive bursts across bounded event-loop turns without
   waiting a full poll interval after every 64 reads. Keep regular polling
   when any listener pauses to limit additional buffering.
+- Skip repeated UUID formatting on uncached GATT lookups.
 
 ## 0.5.0 - 2026-07-10
 

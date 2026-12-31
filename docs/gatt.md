@@ -259,6 +259,23 @@ The [native write tests](https://github.com/prefanatic/quick_blue/blob/master/qu
 use framework stubs to verify queue order, repeated buffer limits, completion,
 and cleanup. These tests do not prove hardware delivery or OTA completion.
 
+## Linux characteristic lookup cost
+
+For an uncached GATT operation, the Linux backend decodes each requested
+UUID once and compares it directly with BlueZ UUIDs. Cached operations
+continue to reuse the resolved target. To measure local processing on Linux
+with a simulated peripheral, run these commands from the workspace root
+after dependency setup.
+
+```sh
+dart compile exe quick_blue_linux/benchmark/cold_gatt.dart -o /tmp/cold-gatt
+/tmp/cold-gatt
+```
+
+The benchmark checks each returned byte and reports median process CPU
+time for sequential reads with and without cached targets. It excludes
+D-Bus and radio delays.
+
 ## Database changes invalidate snapshots
 
 On `device.gattServiceChangedStream`, replace your snapshot by rediscovering the

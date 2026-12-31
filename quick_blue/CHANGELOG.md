@@ -108,6 +108,7 @@
 - Skip Linux scan result construction when service data fails the active filter.
 - Revalidate snapshot-bound handles before every security-recovery submission,
   including notification setup; retain direct-ID recovery and acquired teardown.
+- Compare BlueZ UUIDs directly when resolving uncached GATT targets on Linux.
 - Track native notification claims independently of replaceable property watches
   and characteristic caches. Pending reconfiguration cannot skip disconnect's
   queued release or stop another client's or newer generation's claim.
