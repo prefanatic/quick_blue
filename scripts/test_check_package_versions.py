@@ -46,6 +46,10 @@ class PackageVersionTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 65, result.stdout + result.stderr)
                 self.assertTrue(result.stderr.strip())
 
+    def test_dev_dependency_does_not_cover_runtime_pin(self):
+        result = self.fixture(('quick_blue_core', 'dependencies:', 'dev_dependencies:'))
+        self.assertEqual(65, result.returncode)
+        self.assertIn('quick_blue_platform_interface', result.stderr)
 
     def test_facade_dependency_membership(self):
         for dependency in PACKAGES[:-1]:

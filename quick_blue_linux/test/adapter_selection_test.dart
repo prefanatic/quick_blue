@@ -8,6 +8,42 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'connected devices require all service UUIDs on the current link',
+    () async {
+      final adapter = Adapter('02:00:00:00:00:01');
+      final peer = Device(adapter)
+        ..uuids = [BlueZUUID.short(0x180f), BlueZUUID.short(0x180a)];
+      final other = Device(adapter, '02:00:00:00:00:02')
+        ..uuids = [BlueZUUID.short(0x180f)];
+      final client = Client([adapter])..deviceList = [peer, other];
+      final platform = QuickBlueLinux.withClient(client);
+      addTearDown(client.removed.close);
+      addTearDown(platform.close);
+
+      Future<List<String>> ids(List<String> filter) async =>
+          (await platform.connectedDevices(
+            serviceUuids: filter,
+          )).map((d) => d.id).toList();
+
+      expect(await ids([]), [peer.address, other.address]);
+      expect(
+        await ids(['180F', '0000180f', '0000180F-0000-1000-8000-00805F9B34FB']),
+        [peer.address, other.address],
+      );
+      expect(await ids(['180f', '180A']), [peer.address]);
+      expect(await ids(['180F', 'zzzz']), isEmpty);
+      expect(await ids(['180F', '+80a']), isEmpty);
+      await expectLater(ids(['zzzz', '123']), throwsArgumentError);
+      peer.connected = false;
+      expect(await ids(['180f']), [other.address]);
+      other.uuids = [];
+      expect(await ids(['180f']), isEmpty);
+      peer.connected = true;
+      expect(await ids(['180a']), [peer.address]);
+    },
+  );
+
+  test(
     'same remote address on foreign adapter cannot overwrite selection',
     () async {
       final first = Adapter('02:00:00:00:00:01');
@@ -165,6 +201,8 @@ class Client implements BlueZClient {
 class Device implements BlueZDevice {
   Device(this.adapter, [this.remoteAddress]);
   final String? remoteAddress;
+  @override
+  List<BlueZUUID> uuids = [];
   @override
   final BlueZAdapter adapter;
   @override

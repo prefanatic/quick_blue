@@ -1,8 +1,13 @@
 ## Unreleased
 
+- Index multi-UUID service-data filter snapshots on first use.
+- Route connection events to waiting operations by device.
+
 - Emit one error followed by done after terminal notification setup failure,
   without requiring consumer cancellation. Preserve pending-setup claim cleanup
   and shared notification ownership; no native abort or setup deadline is added.
+
+- Cache UUID hashes for repeated GATT lookups within each discovery snapshot.
 
 - Keep the internal `BluetoothGatt` fixture constructor compatible with callers
   that do not provide snapshot invalidation.
@@ -10,12 +15,15 @@
   lifecycle coordination with bounded exponential backoff.
 - Add explicit chunked characteristic-write helpers with caller-selected
   framing and serial failure behavior.
+- Route private discovery events only to the matching device operation.
 - Cancel pending service discovery when its device disconnects and allow a
   later discovery attempt to start a new platform request.
 - Add `QuickBlueSecurityException` and portable security-error reasons with
   original native error identity.
 - Add per-device security recovery coordination, bounded managed-operation
   retries, explicit recovery results, and terminal user-action signaling.
+- Route device-level characteristic updates directly to interested listeners.
+
 - Add SDK-neutral typed Bluetooth operation observation with lifecycle outcomes
   and aggregate measurements for telemetry adapters.
 - Add composite and characteristic-value observers, safe failure metadata,

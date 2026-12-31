@@ -1,10 +1,17 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:quick_blue/quick_blue.dart';
+import 'package:quick_blue_example/src/ble_smoke_profile.dart' show hexBytes;
 
+import 'support/ble_test_support.dart';
 import 'support/multi_engine_test_support.dart';
 
-const _deviceId = String.fromEnvironment('QUICK_BLUE_MULTI_ENGINE_DEVICE_ID');
+const _configuredDeviceId = String.fromEnvironment(
+  'QUICK_BLUE_MULTI_ENGINE_DEVICE_ID',
+);
+final _deviceId = _configuredDeviceId.toUpperCase();
 const _serviceId = String.fromEnvironment(
   'QUICK_BLUE_MULTI_ENGINE_SERVICE_UUID',
 );
@@ -23,7 +30,7 @@ void main() {
   });
 
   testWidgets('both iOS engines observe powered-on Bluetooth', (_) async {
-    expect(await _waitForBluetooth(), isTrue);
+    expect(await waitForBluetooth(), isTrue);
     await startSecondaryEngine();
     try {
       expect(await callMultiEngineWorker<bool>('waitForBluetooth', ''), isTrue);
@@ -36,14 +43,7 @@ void main() {
     await runMultiEngineConnectionScenario(
       targetDescription: 'BLE device UUID',
       deviceId: _deviceId,
-      preparePrimaryConnection: () async {
-        await QuickBlue.scanResults()
-            .firstWhere(
-              (result) =>
-                  result.deviceId.toLowerCase() == _deviceId.toLowerCase(),
-            )
-            .timeout(const Duration(seconds: 15));
-      },
+      preparePrimaryConnection: primeKnownPeripheral,
     );
   });
 
@@ -51,7 +51,7 @@ void main() {
     'foreground stays connected after the CoreBluetooth host engine stops',
     (_) async {
       await _requireBluetoothTarget();
-      await _primeKnownPeripheral();
+      await primeKnownPeripheral();
 
       final foregroundDevice = QuickBlue.device(_deviceId);
       var secondaryStarted = false;
@@ -91,7 +91,7 @@ void main() {
     'foreground can attach while the background engine is shutting down',
     (_) async {
       await _requireBluetoothTarget();
-      await _primeKnownPeripheral();
+      await primeKnownPeripheral();
 
       final foregroundDevice = QuickBlue.device(_deviceId);
       var secondaryStarted = false;
@@ -128,8 +128,17 @@ void main() {
   testWidgets(
     'notification ownership transfers before the old engine detaches',
     (_) async {
+      const payloadKey = 'QUICK_BLUE_MULTI_ENGINE_NOTIFICATION_HEX';
+      final expected = hexBytes(
+        const String.fromEnvironment(payloadKey),
+        payloadKey,
+      );
+      const target = <String, Object?>{
+        'serviceId': _serviceId,
+        'characteristicId': _characteristicId,
+      };
       await _requireBluetoothTarget(requireCharacteristic: true);
-      await _primeKnownPeripheral();
+      await primeKnownPeripheral();
 
       final foregroundDevice = QuickBlue.device(_deviceId);
       final characteristic = foregroundDevice.characteristic(
@@ -160,8 +169,7 @@ void main() {
           'setNotifiable',
           _deviceId,
           arguments: const <String, Object?>{
-            'serviceId': _serviceId,
-            'characteristicId': _characteristicId,
+            ...target,
             'property': 'notification',
           },
         );
@@ -179,6 +187,14 @@ void main() {
           await callMultiEngineWorker<int>('discoverServices', _deviceId),
           greaterThan(0),
         );
+        expect(
+          await callMultiEngineWorker<Uint8List>(
+            'nextNotification',
+            _deviceId,
+            arguments: target,
+          ),
+          orderedEquals(expected),
+        );
       } finally {
         if (foregroundClaimed) {
           await characteristic.setNotifiable(BleInputProperty.disabled);
@@ -188,8 +204,7 @@ void main() {
             'setNotifiable',
             _deviceId,
             arguments: const <String, Object?>{
-              'serviceId': _serviceId,
-              'characteristicId': _characteristicId,
+              ...target,
               'property': 'disabled',
             },
           );
@@ -226,24 +241,19 @@ Future<void> _requireBluetoothTarget({
     );
   }
 
-  if (!await _waitForBluetooth()) {
+  if (!await waitForBluetooth()) {
     fail('Bluetooth is unavailable or permission was denied.');
   }
 }
 
-Future<void> _primeKnownPeripheral() async {
+Future<void> primeKnownPeripheral({
+  String deviceId = _configuredDeviceId,
+  Duration timeout = const Duration(seconds: 15),
+}) async {
   await QuickBlue.scanResults()
-      .firstWhere(
-        (result) => result.deviceId.toLowerCase() == _deviceId.toLowerCase(),
+      .where(
+        (result) => result.deviceId.toLowerCase() == deviceId.toLowerCase(),
       )
-      .timeout(const Duration(seconds: 15));
-}
-
-Future<bool> _waitForBluetooth() async {
-  final deadline = DateTime.now().add(const Duration(seconds: 8));
-  do {
-    if (await QuickBlue.isBluetoothAvailable()) return true;
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-  } while (DateTime.now().isBefore(deadline));
-  return false;
+      .timeout(timeout)
+      .first;
 }

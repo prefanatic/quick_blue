@@ -1,27 +1,10 @@
-import FlutterMacOS
-import Cocoa
+import Foundation
 import XCTest
+import quick_blue_darwin
 
-@testable import quick_blue
-
-// This demonstrates a simple unit test of the Swift portion of this plugin's implementation.
-//
-// See https://developer.apple.com/documentation/xctest for more information about using XCTest.
-
-class RunnerTests: XCTestCase {
-
-  func testGetPlatformVersion() {
-    let plugin = QuickBluePlugin()
-
-    let call = FlutterMethodCall(methodName: "getPlatformVersion", arguments: [])
-
-    let resultExpectation = expectation(description: "result block must be called.")
-    plugin.handle(call) { result in
-      XCTAssertEqual(result as! String,
-                     "macOS " + ProcessInfo.processInfo.operatingSystemVersionString)
-      resultExpectation.fulfill()
-    }
-    waitForExpectations(timeout: 1)
+final class RunnerTests: XCTestCase {
+  func testDarwinPluginIsLinked() {
+    let plugin: AnyClass = QuickBlueDarwinPlugin.self
+    XCTAssertTrue(NSClassFromString(NSStringFromClass(plugin)) == QuickBlueDarwinPlugin.self)
   }
-
 }

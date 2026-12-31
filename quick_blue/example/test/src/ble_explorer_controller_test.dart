@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quick_blue_example/src/ble_explorer_controller.dart';
+import 'package:quick_blue_example/src/ble_value_codec.dart';
 import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart';
 
 import '../fake_quick_blue_platform.dart';
@@ -271,6 +273,8 @@ void main() {
         characteristics: const <String>['characteristic-a'],
       ),
     );
+    final key = characteristicKey('service-a', 'characteristic-a');
+    controller.latestValues[key] = Uint8List.fromList([42]);
 
     await controller.selectDevice('device-b');
 
