@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'ble_value_codec.dart' show formatHexBytes;
+
 const valveLighthouseSmokeProfileName = 'valve_lighthouse';
 const lednetSmokeProfileName = 'lednet_local';
 
@@ -181,7 +183,7 @@ bool hasBytePrefix(Uint8List value, Uint8List prefix) {
 }
 
 String hexString(Uint8List value) {
-  return value.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join(' ');
+  return formatHexBytes(value);
 }
 
 bool _isPresent(String? value) => value != null && value.trim().isNotEmpty;

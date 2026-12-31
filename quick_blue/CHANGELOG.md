@@ -2,6 +2,7 @@
 
 - Drain Android L2CAP writes on local close with a 15-second deadline.
   Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
+- Reduce temporary strings when formatting BLE explorer and smoke test hex values.
 - Prevent removed Linux devices from returning during detach and clean up
   Windows notification writes that outlive their requesting engine.
 - Reject invalid Darwin L2CAP PSMs before touching the shared channel and

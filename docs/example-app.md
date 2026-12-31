@@ -82,6 +82,14 @@ changing the current view. Tests in `explorer_gatt_epoch_test.dart` and
 operations may still finish after the UI has moved on.
 See [database changes](gatt.md#database-changes-invalidate-snapshots).
 
+## Characteristic value previews
+
+The explorer and smoke reports format bytes as lowercase hex pairs separated
+by single spaces. An empty value displays as `<empty>` in the explorer and as
+an empty string in smoke reports. To measure formatting CPU on Linux, run
+`dart compile exe benchmark/hex.dart -o /tmp/hex` from `quick_blue/example`
+and run `/tmp/hex`. The benchmark excludes widget builds and Bluetooth I/O.
+
 ## Choose the right hardware test
 
 For web, use `lib/web_bluetooth_hardware.dart` rather than the native scanning
