@@ -78,12 +78,11 @@ class LinuxGattSession {
     final wasResolved = _servicesResolvedStates[deviceId] ?? false;
     final isResolved = device.servicesResolved;
     _servicesResolvedStates[deviceId] = isResolved;
-    final fingerprint = isResolved ? _gattFingerprint(device) : null;
     final previousFingerprint = _gattFingerprints[deviceId];
     if ((wasResolved && !isResolved) ||
         (isResolved &&
             previousFingerprint != null &&
-            previousFingerprint != fingerprint)) {
+            previousFingerprint != _gattFingerprint(device))) {
       _gattFingerprints.remove(deviceId);
       clearResolvedCharacteristics(deviceId);
       handleGattServicesChanged(deviceId);

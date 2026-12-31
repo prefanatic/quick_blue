@@ -18,6 +18,12 @@ bound settlement, not physical promise cancellation. Browser writes without
 response complete on the browser promise, not a peripheral application ACK;
 maximum write length is unknown (`null`).
 
+On Linux, BlueZ may report `ServicesResolved` before the first discovery.
+The plugin records this state without walking the service list. Discovery
+records a fingerprint of the services and characteristics. Subsequent
+resolved events compare against it until invalidation or disconnect.
+Losing resolution still invalidates cached characteristics.
+
 Dart fragments below assume a connected `device`, real UUIDs, and `quick_blue.dart`
 imported. Inspect `BluetoothService.characteristicDetails` for read/write/subscribe
 support before performing an operation.

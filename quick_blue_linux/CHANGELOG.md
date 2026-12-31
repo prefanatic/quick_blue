@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Skip the Linux GATT service list traversal on resolution before discovery.
+
 - Map BlueZ authorization failures into cross-platform security recovery.
 - Apply service-data UUID and payload-prefix filters to scan results.
 - Share BlueZ connections across Flutter engines using serialized per-engine

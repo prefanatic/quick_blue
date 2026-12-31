@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Skip the Linux GATT service list traversal on resolution before discovery.
+
 - Drain Android L2CAP writes on local close with a 15-second deadline.
   Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
 - Prevent removed Linux devices from returning during detach and clean up
