@@ -60,6 +60,10 @@ setup and teardown. It excludes radio latency and native decoding.[^benchmark]
 
 - A returned scan stream is single-subscription. Call `scanResults()` again for
   another listener; compatible listeners share native scanning.
+- Managed scans check the RSSI threshold and duplicate policy before reading
+  service data. With `allowDuplicates: false`, each subscription remembers
+  only device IDs it has emitted. A weak advertisement or a payload mismatch
+  leaves that device eligible for a later match.[^source1]
 - A differing active filter/options request is rejected; cancel the old scan
   subscriptions before replacing their settings.[^source3]
 - The final cancellation stops scanning. Do not use deprecated `startScan` /
@@ -74,6 +78,7 @@ setup and teardown. It excludes radio latency and native decoding.[^benchmark]
 If scanning is empty, check permissions, power, advertisements, and overly narrow
 filters. [Testing](testing.md) includes an advertisement-only profile.
 
+[^source1]: Shared managed scan filter and duplicate tracking.
 [^source3]: Shared scan lifecycle tests.
 [^source4]: Linux facade delegating to `lib/src/scan_session.dart`.
 
