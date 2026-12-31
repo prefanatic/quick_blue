@@ -30,6 +30,8 @@ class L2capChannel {
 
   static const int _pollIntervalMs = 20;
   static const int _maxReadsPerTick = 64;
+  // Bound sustained receive work while draining bursts over multiple turns.
+  static const int _maxBatchesPerPoll = 16;
   static const int _maxStalledAttempts = 8;
 
   /// Maximum connect attempts including retries after EINTR.
@@ -53,8 +55,12 @@ class L2capChannel {
   int? _peerTransmitMtu;
   bool _mtuRefreshPending;
   Timer? _pollTimer;
+  Timer? _receiveContinuation;
   late final StreamController<BleL2CapSocketEvent> _eventController =
       StreamController<BleL2CapSocketEvent>.broadcast();
+  // A broadcast controller does not expose individual listener pauses.
+  final _listeners = <StreamSubscription<BleL2CapSocketEvent>>{};
+
   late final StreamController<Uint8List> _outgoingController =
       StreamController<Uint8List>();
   StreamSubscription<Uint8List>? _outgoingSubscription;
@@ -103,7 +109,21 @@ class L2capChannel {
 
     return BleL2capSocket(
       sink: _L2capSink(_outgoingController.sink, _close),
-      stream: _eventController.stream,
+      stream: Stream<BleL2CapSocketEvent>.multi((listener) {
+        final subscription = _eventController.stream.listen(
+          listener.addSync,
+          onError: listener.addErrorSync,
+          onDone: listener.closeSync,
+        );
+        _listeners.add(subscription);
+        listener
+          ..onPause = subscription.pause
+          ..onResume = subscription.resume
+          ..onCancel = () {
+            _listeners.remove(subscription);
+            return subscription.cancel();
+          };
+      }, isBroadcast: true),
     );
   }
 
@@ -327,7 +347,8 @@ class L2capChannel {
     }
   }
 
-  void _pollReadable(Timer timer) {
+  void _pollReadable(Timer timer, [int batchesLeft = _maxBatchesPerPoll]) {
+    if (_receiveContinuation != null) return;
     if (_closed || _fd == null) {
       timer.cancel();
       return;
@@ -356,6 +377,18 @@ class L2capChannel {
         }
         if (_mtuRefreshPending && received == _receiveCapacity) {
           _refreshMtu(fd);
+        }
+        // Only productive reads can request another turn. Interrupted
+        // reads, EAGAIN and exhausted budgets wait for the periodic poll.
+        if (i + 1 == _maxReadsPerTick && batchesLeft > 1 && !_closed) {
+          _receiveContinuation = Timer(Duration.zero, () {
+            _receiveContinuation = null;
+            // Observe pauses after this batch has reached its listeners.
+            // Keep periodic polling for EOF, errors and active peers.
+            if (_listeners.isNotEmpty && !_listeners.any((s) => s.isPaused)) {
+              _pollReadable(timer, batchesLeft - 1);
+            }
+          });
         }
         continue receiveLoop;
       }
@@ -491,6 +524,8 @@ class L2capChannel {
     }
     _closed = true;
     _pollTimer?.cancel();
+    _receiveContinuation?.cancel();
+    _receiveContinuation = null;
     final outgoingSubscription = _outgoingSubscription;
     if (outgoingSubscription != null) {
       _logger.observe(

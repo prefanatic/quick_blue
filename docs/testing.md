@@ -398,8 +398,20 @@ For a safely bounded single reproduction:
 
 The watchdog requires one close and no remaining fake fds or allocations.
 Persistent send errors, zero-byte sends and interrupted receives must report
-one failure. An always-readable channel must deliver more than one poll's
-worth of packets and let a timer close the channel without an error.
+one failure. An always-readable channel must deliver more than one 64-read
+batch and let a timer close the channel without an error. The channel tests
+also verify that a burst yields between batches, stops scheduling after 15
+continuations and cancels queued work on close.
+
+From `quick_blue_linux`, run `dart compile exe benchmark/l2cap_receive.dart
+-o /tmp/l2cap-receive` and then `/tmp/l2cap-receive` to measure time from open
+to EOF including the initial poll. For continuous reads and interruptions,
+compile `benchmark/l2cap_pressure.dart` the same way on Linux. Compare call counts
+and timer ticks over 500 ms, excluding the first run per scenario.
+Compile `benchmark/l2cap_consumers.dart` the same way to measure how many
+scripted packets remain undelivered after 500 ms with paused and active
+listeners. The slow consumer pauses for 30 ms after every 64 packets.
+
 These tests and the example build verify scripted control flow and compilation.
 A working peripheral, real socket behavior and MTU negotiation need device tests.
 

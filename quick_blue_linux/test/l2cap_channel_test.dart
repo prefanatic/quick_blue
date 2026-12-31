@@ -219,6 +219,161 @@ void main() {
       }
     });
   }
+  final continuations = <Timer>[];
+  var polls = 0;
+  Future<BleL2capSocket> openTrackingContinuations() {
+    polls = 0;
+    continuations.clear();
+    return runZoned(
+      () => channel().open(),
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, period, callback) {
+          return parent.createPeriodicTimer(zone, period, (timer) {
+            polls++;
+            callback(timer);
+          });
+        },
+        createTimer: (self, parent, zone, duration, callback) {
+          final timer = parent.createTimer(zone, duration, callback);
+          if (duration == Duration.zero) continuations.add(timer);
+          return timer;
+        },
+      ),
+    ).timeout(deadline);
+  }
+
+  test('receive burst continues on the next turn before EOF', () async {
+    native.recvResults = [...List.filled(300, (1, 0)), (0, 0)];
+    final socket = await openTrackingContinuations();
+    final events = <BleL2CapSocketEvent>[];
+    int? callsAtFirstDelivery;
+    final subscription = socket.stream.listen((event) {
+      callsAtFirstDelivery ??= native.recvCalls;
+      events.add(event);
+    });
+    try {
+      await until(() => events.any((e) => e is BleL2CapSocketEventClosed));
+      expect(events.whereType<BleL2CapSocketEventData>(), hasLength(300));
+      expect(callsAtFirstDelivery, 64);
+      expect(native.recvCalls, 301);
+      expect(continuations, hasLength(4));
+      balanced();
+    } finally {
+      socket.sink.close();
+      await subscription.cancel().timeout(deadline);
+    }
+  });
+  test(
+    'a paused listener keeps periodic polling and receives buffered events on resume',
+    () async {
+      native.recvResults = [...List.filled(129, (1, 0)), (0, 0)];
+      final socket = await openTrackingContinuations();
+      expect(socket.stream.isBroadcast, isTrue);
+      final events = <BleL2CapSocketEvent>[];
+      final done = Completer<void>();
+      late StreamSubscription<BleL2CapSocketEvent> slow;
+      slow = socket.stream.listen((event) {
+        events.add(event);
+        if (events.length == 1) slow.pause();
+      }, onDone: done.complete);
+      try {
+        final peer = await socket.stream.toList().timeout(deadline);
+        expect(polls, 3);
+        expect(events, hasLength(1));
+        expect(peer.whereType<BleL2CapSocketEventData>(), hasLength(129));
+        expect(peer.last, isA<BleL2CapSocketEventClosed>());
+        slow.resume();
+        await done.future.timeout(deadline);
+        expect(events, orderedEquals(peer));
+        expect(await socket.stream.toList().timeout(deadline), isEmpty);
+        balanced();
+      } finally {
+        socket.sink.close();
+        await slow.cancel();
+      }
+    },
+  );
+
+  test(
+    'cancelling a paused listener restores burst delivery to peers',
+    () async {
+      native.recvResults = [...List.filled(129, (1, 0)), (0, 0)];
+      final socket = await openTrackingContinuations();
+      final paused = socket.stream.listen((_) {})..pause();
+      final peer = socket.stream.toList();
+      await paused.cancel();
+      try {
+        final events = await peer.timeout(deadline);
+        expect(events.whereType<BleL2CapSocketEventData>(), hasLength(129));
+        expect(continuations, hasLength(2));
+        balanced();
+      } finally {
+        socket.sink.close();
+      }
+    },
+  );
+
+  test('closing on first delivery cancels the queued receive batch', () async {
+    native.persistentRecv = (1, 0);
+    final socket = await openTrackingContinuations();
+    final closed = Completer<void>();
+    final subscription = socket.stream.listen((event) {
+      if (event is BleL2CapSocketEventData && native.closeCalls == 0) {
+        socket.sink.close();
+      }
+      if (event is BleL2CapSocketEventClosed) closed.complete();
+    });
+    try {
+      await closed.future.timeout(deadline);
+      expect(continuations.single.isActive, isFalse);
+      expect(native.recvCalls, 64);
+      expect(native.closeCalls, 1);
+      balanced();
+    } finally {
+      socket.sink.close();
+      await subscription.cancel().timeout(deadline);
+    }
+  });
+
+  test(
+    'sustained data yields to another poll after 15 continuations',
+    () async {
+      const packets = 16 * 64 + 1;
+      native.recvResults = [...List.filled(packets, (1, 0)), (0, 0)];
+      final socket = await openTrackingContinuations();
+      try {
+        final count = await socket.stream
+            .where((e) => e is BleL2CapSocketEventData)
+            .length
+            .timeout(deadline);
+        expect(count, packets);
+        expect(polls, greaterThanOrEqualTo(2));
+        expect(continuations, hasLength(15));
+        balanced();
+      } finally {
+        socket.sink.close();
+      }
+    },
+  );
+
+  test('an interrupted final read waits for periodic polling', () async {
+    native.recvResults = [
+      ...List.filled(63, (1, 0)),
+      (-1, L2capErrno.eintr),
+      (0, 0),
+    ];
+    final socket = await openTrackingContinuations();
+    try {
+      await socket.stream.drain<void>().timeout(deadline);
+      expect(continuations, isEmpty);
+      expect(native.recvCalls, 65);
+      expect(polls, 2);
+      balanced();
+    } finally {
+      socket.sink.close();
+    }
+  });
+
   for (final error in [0, 5]) {
     test(
       'recv data then ${error == 0 ? 'EOF' : 'fatal error'} cleans',

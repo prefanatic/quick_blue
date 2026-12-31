@@ -81,6 +81,10 @@
 
 ### Headless Linux
 
+- Drain Linux L2CAP receive bursts across bounded event-loop turns without
+  waiting a full poll interval after every 64 reads. Keep regular polling
+  when any listener pauses to limit additional buffering.
+
 - Confirm current notification acquisition after retirement of older BlueZ
   wrappers, which may alias the same native endpoint even after object recreation.
   Do not report successful setup with a claim disabled by its own retirement;
