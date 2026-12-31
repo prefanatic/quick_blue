@@ -67,6 +67,7 @@
   snapshot-bound notification submission guards on web.
 
 - Cache UUID hashes for repeated GATT lookups within each discovery snapshot.
+- Route device-level characteristic updates directly to interested listeners.
 
 - Queue Darwin writes without response when CoreBluetooth's buffer is full.
   Resume writes from `peripheralIsReady(toSendWriteWithoutResponse:)` and reject

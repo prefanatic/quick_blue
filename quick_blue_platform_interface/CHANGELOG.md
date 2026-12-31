@@ -21,6 +21,8 @@
   original native error identity.
 - Add per-device security recovery coordination, bounded managed-operation
   retries, explicit recovery results, and terminal user-action signaling.
+- Route device-level characteristic updates directly to interested listeners.
+
 - Add SDK-neutral typed Bluetooth operation observation with lifecycle outcomes
   and aggregate measurements for telemetry adapters.
 - Add composite and characteristic-value observers, safe failure metadata,
