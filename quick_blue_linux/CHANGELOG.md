@@ -1,6 +1,7 @@
 ## Unreleased
 
 - Map BlueZ authorization failures into cross-platform security recovery.
+- Compare BlueZ service UUIDs directly against per-scan filters.
 - Apply service-data UUID and payload-prefix filters to scan results.
 - Share BlueZ connections across Flutter engines using serialized per-engine
   D-Bus memberships, and disconnect physically only after the final client.
