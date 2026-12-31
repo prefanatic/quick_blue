@@ -79,6 +79,8 @@
   Delegate chooser calls synchronously through the shared core facade and retain
   snapshot-bound notification submission guards on web.
 
+- Stop GATT presence checks at the first match and avoid constructing
+  errors for missing characteristics.
 - Cache UUID hashes for repeated GATT lookups within each discovery snapshot.
 - Route device-level characteristic updates directly to interested listeners.
 

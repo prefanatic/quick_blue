@@ -38,7 +38,9 @@ Omit `service` only when the UUID identifies one characteristic across the snaps
 Missing or duplicate UUIDs produce `notFound` or `ambiguous`. If multiple
 instances have the same service and characteristic UUIDs, specifying the
 service still leaves the result ambiguous.
-`hasCharacteristic(uuid, service: ...)` is available for presence checks.
+`hasCharacteristic(uuid, service: ...)` stops at the first match, even when
+multiple instances are present. It returns `false` for a missing UUID and
+still throws `invalidState` for an invalidated snapshot.[^source1][^source3]
 
 The first lookup scans the snapshot directly. Repeated lookups cache integer
 hashes of canonical UUIDs for the services and characteristics they inspect.

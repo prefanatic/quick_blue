@@ -19,6 +19,8 @@ void main() {
     addTearDown(platform.dispose);
     final gatt = await platform.device('device-a').discoverGatt();
     for (final service in [null, '180F']) {
+      expect(gatt.hasCharacteristic('2A19', service: service), isTrue);
+      expect(gatt.hasCharacteristic('2a18', service: service), isFalse);
       expect(
         () => gatt.characteristic('2a19', service: service),
         throwsA(

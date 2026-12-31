@@ -10,6 +10,8 @@
   without requiring consumer cancellation. Preserve pending-setup claim cleanup
   and shared notification ownership; no native abort or setup deadline is added.
 
+- Stop GATT presence checks at the first match and avoid constructing
+  errors for missing characteristics.
 - Cache UUID hashes for repeated GATT lookups within each discovery snapshot.
 
 - Bound the UUID cache used by characteristic streams.
