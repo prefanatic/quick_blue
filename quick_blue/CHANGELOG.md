@@ -8,6 +8,11 @@
   serialize accessory session registration with invalidation.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
+
+- Validate requested notification modes on web even for active subscriptions.
+  Limit browser hardware write approval to one selection and its unchanged
+  profile.
+
 - On Android, surface discovery failures, retire stalled GATT queues and isolate
   detached clients. Restore notification state on failure, handle batched scans
   and missing adapters, expand short companion UUIDs, and fix connection,
