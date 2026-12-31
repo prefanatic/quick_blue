@@ -34,6 +34,19 @@ instances have the same service and characteristic UUIDs, specifying the
 service still leaves the result ambiguous.
 `hasCharacteristic(uuid, service: ...)` is available for presence checks.
 
+The first lookup scans the snapshot directly. Repeated lookups cache integer
+hashes of canonical UUIDs for the services and characteristics they inspect.
+Every hash hit still requires a UUID comparison. Resolution remains linear in
+the number of entries, with fewer string conversions. The cache lives only as
+long as the immutable snapshot. Invalidation still rejects new lookups.
+
+To measure local lookup costs, run `dart compile exe
+quick_blue_platform_interface/benchmark/gatt_lookup.dart -o /tmp/gatt-lookup`
+from the workspace root, then run `/tmp/gatt-lookup`. The benchmark includes
+snapshot construction and excludes radio traffic and service discovery.
+Run `/tmp/gatt-lookup --rss` to measure process memory growth while holding
+256 snapshots. This includes runtime heap slack.
+
 A native discovery failure rejects callers waiting for the snapshot, even if
 some services have already arrived. A retry starts a fresh discovery.
 
