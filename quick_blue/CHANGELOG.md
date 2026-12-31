@@ -26,6 +26,7 @@
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
+- Reuse service-data filter snapshots across scan results.
 - On Windows, return the requested read even during notifications, await radio
   state and enumerate system connections. Correct 128-bit advertisement UUIDs
   and validate manufacturer IDs. Retire stale connection attempts and GATT
