@@ -8,6 +8,7 @@
   serialize accessory session registration with invalidation.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
+- Route connection events to waiting operations by device.
 
 - Validate requested notification modes on web even for active subscriptions.
   Limit browser hardware write approval to one selection and its unchanged
@@ -25,9 +26,11 @@
   numeric IDs, noncanonical device UUIDs and multiple manufacturer filters.
   Allow AccessorySetupKit retry after invalidation.
 
+- Bound the UUID cache used by characteristic streams.
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
+- Reuse service-data filter snapshots across scan results.
 - On Windows, return the requested read even during notifications, await radio
   state and enumerate system connections. Correct 128-bit advertisement UUIDs
   and validate manufacturer IDs. Retire stale connection attempts and GATT
@@ -39,6 +42,9 @@
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 
+- Reduce native buffer allocation when Linux L2CAP writes span multiple packets.
+- Match connected Linux devices without formatting every service UUID.
+
 - Disable pub.dev publishing for all seven packages. Install from Git using
   the same revision for each package.
 
@@ -48,6 +54,9 @@
   133 only. Operations rejected with native `Disconnected` become typed
   `QuickBlueException`s. `disconnect()` for a device the engine no longer holds
   completes with a disconnected event and no longer throws `IllegalArgument`.
+
+- Route legacy value callbacks directly to matching device and characteristic
+  streams. Skip routing lookups when no scoped streams are registered.
 
 - Add a federated Web Bluetooth backend with a direct-gesture `requestDevice`
   chooser, authorized GATT discovery/read/write/notifications, bounded waits and
@@ -63,33 +72,50 @@
   Delegate chooser calls synchronously through the shared core facade and retain
   snapshot-bound notification submission guards on web.
 
+- Cache UUID hashes for repeated GATT lookups within each discovery snapshot.
+- Route device-level characteristic updates directly to interested listeners.
+
 - Queue Darwin writes without response when CoreBluetooth's buffer is full.
   Resume writes from `peripheralIsReady(toSendWriteWithoutResponse:)` and reject
   affected unsent writes on disconnect, engine detach, or service invalidation.
+
+- Update individual BLE explorer rows on repeat advertisements, avoiding
+  full-page rebuilds for changes to offscreen devices.
 
 - Drop older Flutter support: require stable Flutter 3.47.7 (bundled Dart
   3.13.5), pin primary and fresh-resolution minimum-toolchain CI to that release,
   and document SDK migration. Retain standalone Dart 3.13 acceptance, the
   Flutter-free dependency graph and existing generation pins.
+- Route service discovery results directly to the pending device operation.
+  Public discovery streams still report all devices.
+
 - Isolate cold-SDK Flutter template bootstrap from external consumer dependency
   resolution, retaining the assertion that the consumer Pub cache starts empty.
 
 
 ### Headless Linux
 
+- Drain Linux L2CAP receive bursts across bounded event-loop turns without
+  waiting a full poll interval after every 64 reads. Keep regular polling
+  when any listener pauses to limit additional buffering.
+
 - Confirm current notification acquisition after retirement of older BlueZ
   wrappers, which may alias the same native endpoint even after object recreation.
   Do not report successful setup with a claim disabled by its own retirement;
   serialize held/failed confirmation with queued client disconnect.
   Failed confirmation attempts claim release even without a later disconnect.
+- Clear resolved Linux GATT targets by device without scanning other peers.
 - Track actual acquired notification endpoints across same-UUID rediscovery.
   Retire obsolete targets without losing the current claim on cleanup failure;
   queued disconnect releases preceding replacement setup while preserving peers.
+- Skip Linux scan result construction when service data fails the active filter.
 - Revalidate snapshot-bound handles before every security-recovery submission,
   including notification setup; retain direct-ID recovery and acquired teardown.
+- Compare BlueZ UUIDs directly when resolving uncached GATT targets on Linux.
 - Track native notification claims independently of replaceable property watches
   and characteristic caches. Pending reconfiguration cannot skip disconnect's
   queued release or stop another client's or newer generation's claim.
+- Compare advertised BlueZ service UUIDs directly during Linux scanning.
 - Retain the exact discovery adapter after failed StopDiscovery. Serialize scan
   start/stop/shutdown; release the preceding scan before starting a replacement.
 

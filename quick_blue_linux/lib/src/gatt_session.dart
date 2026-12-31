@@ -66,8 +66,8 @@ class LinuxGattSession {
 
   final Map<String, bool> _servicesResolvedStates = <String, bool>{};
   final Map<String, String> _gattFingerprints = <String, String>{};
-  final Map<String, _ResolvedCharacteristic> _resolvedCharacteristics =
-      <String, _ResolvedCharacteristic>{};
+  final _resolvedCharacteristics =
+      <String, Map<(String, String), _ResolvedCharacteristic>>{};
 
   void watchDevice(BlueZDevice device) {
     _servicesResolvedStates[device.address] = device.servicesResolved;
@@ -430,6 +430,10 @@ class LinuxGattSession {
     );
   }
 
+  // BlueZUUID.fromString accepts signed groups. Only hex digits can match
+  // the canonical strings previously produced by BlueZ UUID formatting.
+  static final _nonHexDigit = RegExp('[^0-9a-f]');
+
   Future<_ResolvedCharacteristic> _resolveCharacteristic(
     String deviceId,
     String serviceId,
@@ -444,14 +448,18 @@ class LinuxGattSession {
 
     final canonicalService = canonicalizeUuid(serviceId);
     final canonicalCharacteristic = canonicalizeUuid(characteristicId);
-    final key = '$deviceId|$canonicalService|$canonicalCharacteristic';
-    final cached = _resolvedCharacteristics[key];
+    final key = (canonicalService, canonicalCharacteristic);
+    final cached = _resolvedCharacteristics[deviceId]?[key];
     if (cached != null) {
       return cached;
     }
 
+    final serviceUuid = canonicalToDashed(canonicalService);
+    final targetService = _nonHexDigit.hasMatch(canonicalService)
+        ? null
+        : BlueZUUID.fromString(serviceUuid);
     final service = device.gattServices.firstWhereOrNull(
-      (candidate) => bluezUuidToCanonical(candidate.uuid) == canonicalService,
+      (candidate) => candidate.uuid == targetService,
     );
     if (service == null) {
       throw QuickBlueException(
@@ -463,9 +471,12 @@ class LinuxGattSession {
       );
     }
 
+    final characteristicUuid = canonicalToDashed(canonicalCharacteristic);
+    final targetCharacteristic = _nonHexDigit.hasMatch(canonicalCharacteristic)
+        ? null
+        : BlueZUUID.fromString(characteristicUuid);
     final characteristic = service.characteristics.firstWhereOrNull(
-      (candidate) =>
-          bluezUuidToCanonical(candidate.uuid) == canonicalCharacteristic,
+      (candidate) => candidate.uuid == targetCharacteristic,
     );
     if (characteristic == null) {
       throw QuickBlueException(
@@ -482,11 +493,11 @@ class LinuxGattSession {
 
     final resolved = _ResolvedCharacteristic(
       device: device,
-      serviceId: formatUuid(service.uuid),
-      characteristicId: formatUuid(characteristic.uuid),
+      serviceId: serviceUuid,
+      characteristicId: characteristicUuid,
       characteristic: characteristic,
     );
-    _resolvedCharacteristics[key] = resolved;
+    (_resolvedCharacteristics[deviceId] ??= {})[key] = resolved;
     return resolved;
   }
 
@@ -509,9 +520,7 @@ class LinuxGattSession {
   }
 
   void clearResolvedCharacteristics(String deviceId) {
-    _resolvedCharacteristics.removeWhere(
-      (key, _) => key.startsWith('$deviceId|'),
-    );
+    _resolvedCharacteristics.remove(deviceId);
   }
 
   Future<void> clearNotificationSubscriptions(String deviceId) async {

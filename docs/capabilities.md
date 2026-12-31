@@ -74,8 +74,13 @@ value rather than requesting that exact size; Linux reports `unsupported`.
 final devices = await QuickBlue.connectedDevices(serviceUuids: ['180f']);
 ```
 
+Linux requires **all** requested services to be present on each connected device.
+It compares the current BlueZ UUIDs directly on each query and accepts repeated
+or equivalent UUIDs. An empty list skips service filtering.[^source5]
+
 CoreBluetooth requires service UUIDs. This lookup returns system-connected
 handles, not ownership in this engine: attach with `connect()` before GATT work.
 See [multi-engine](multi-engine.md), [pairing](pairing.md), and [L2CAP](l2cap.md).
 
+[^source5]: Linux connected device filtering in QuickBlueLinux.
 [^source7]: Base Bluetooth state event implementation.

@@ -32,7 +32,7 @@ class ScanLifecycleCoordinator {
     ScanOptions scanOptions = ScanOptions.defaults,
   }) async* {
     // Snapshot both models using their own deep-copy rules.
-    final configuration = (
+    final configuration = _ScanConfiguration(
       scanFilter: scanFilter.copy(),
       scanOptions: scanOptions.copy(),
     );
@@ -102,10 +102,9 @@ class ScanLifecycleCoordinator {
       return false;
     }
 
-    if (!matchesServiceDataFilter(
-      configuration.scanFilter.serviceData,
-      result.serviceData,
-    )) {
+    final serviceData = configuration.serviceData;
+    if (serviceData != null &&
+        !matchesServiceDataFilter(serviceData, result.serviceData)) {
       return false;
     }
 
@@ -153,4 +152,21 @@ class ScanLifecycleCoordinator {
   }
 }
 
-typedef _ScanConfiguration = ({ScanFilter scanFilter, ScanOptions scanOptions});
+class _ScanConfiguration {
+  _ScanConfiguration({required this.scanFilter, required this.scanOptions});
+
+  late final serviceData = scanFilter.serviceData;
+  final ScanFilter scanFilter;
+  final ScanOptions scanOptions;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is _ScanConfiguration &&
+            other.scanFilter == scanFilter &&
+            other.scanOptions == scanOptions;
+  }
+
+  @override
+  int get hashCode => Object.hash(scanFilter, scanOptions);
+}

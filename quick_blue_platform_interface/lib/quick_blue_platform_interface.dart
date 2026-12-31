@@ -7,4 +7,4 @@ export 'src/observability.dart';
 export 'src/operation_wait.dart' show QuickBlueCancellationToken;
 export 'src/quick_blue_exception.dart';
 export 'src/quick_blue_platform.dart';
-export 'src/scan_filter.dart';
+export 'src/scan_filter.dart' show matchesServiceDataFilter;
