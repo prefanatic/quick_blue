@@ -59,7 +59,8 @@ Windows and Linux behavior that unit tests cannot cover.
 
 ## Standalone package boundary
 
-With a separately installed Dart 3.13 SDK, run:
+Use a separately installed Dart 3.13 SDK and Python with PyYAML 6.x
+(available in the documentation environment). Run the following command.
 
 ```sh
 python3 scripts/check-headless-consumer.py --dart /absolute/dart-sdk/bin/dart --flutter
@@ -342,6 +343,11 @@ QUICK_BLUE_WINDOWS_USB_VENDOR_ID=0x0bda \
 QUICK_BLUE_WINDOWS_USB_PRODUCT_ID=0x8771 \
   scripts/windows-integration-test.sh
 ```
+
+The guest runs `flutter pub get` on every synchronized checkout to pick up
+changes in all workspace packages. For a custom `QUICK_BLUE_WINDOWS_WORK_DIR`,
+use an absolute path. The launcher mounts its OEM and log folders at the
+scheduled task's fixed paths in the shared directory.
 
 Dockur persists `.dart_tool/dockur_windows/`; the guest caches its checkout at
 `C:\quick_blue_workspace\quick_blue`. `QUICK_BLUE_WINDOWS_CLEAN_WORKTREE=1`
