@@ -4,6 +4,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:quick_blue_example/src/ble_smoke_profile.dart';
 import 'package:quick_blue/quick_blue.dart';
 
+import 'support/ble_test_support.dart';
+
 const _scanSeconds = int.fromEnvironment(
   'QUICK_BLUE_SMOKE_SCAN_SECONDS',
   defaultValue: 12,
@@ -77,21 +79,23 @@ void main() {
   testWidgets(
     'BLE explorer scans, connects, discovers services, reads, optionally writes, and disconnects',
     (_) async {
-      if (!_supportsBleSmoke(defaultTargetPlatform)) {
+      if (!supportsNativeBle(defaultTargetPlatform)) {
         markTestSkipped(
           'This smoke test targets platforms supported by quick_blue.',
         );
         return;
       }
 
-      final bluetoothAvailable = await _waitForBluetoothAvailable();
+      final bluetoothAvailable = await waitForBluetooth(
+        _bluetoothReadyTimeoutSeconds,
+      );
       if (!bluetoothAvailable) {
         fail(
           'Bluetooth is not powered on, unavailable, or permission was denied.',
         );
       }
 
-      final profile = _activeProfile();
+      final profile = activeProfile();
       final writeRequest = _writeRequest();
       final serviceUuids = _definedList(_serviceUuidCsv, profile.serviceUuids);
       final expectedServiceUuids = _definedList(
@@ -100,11 +104,8 @@ void main() {
       );
       final connect = _definedBool(_connect, profile.connect) ?? true;
       final read = _definedBool(_read, profile.read) ?? true;
-      final maxConnectAttempts = _positive(
-        profile.maxConnectAttempts ?? _maxConnectAttempts,
-        1,
-      );
-      final candidates = await _smokeCandidates(
+      final maxConnectAttempts = positive(profile.maxConnectAttempts ?? 3, 1);
+      final candidates = await smokeCandidates(
         scanFilter: ScanFilter(serviceUuids: serviceUuids),
         profile: profile,
         shouldConnect: connect,
@@ -131,17 +132,17 @@ void main() {
         final device = candidate.device;
 
         try {
-          _expectAdvertisement(candidate.scanResult, profile);
+          expectAdvertisement(candidate.scanResult, profile);
           if (!connect) {
             return;
           }
 
           if (candidate.shouldConnect) {
-            await device.connect(timeout: _seconds(_connectTimeoutSeconds, 12));
+            await device.connect(timeout: seconds(_connectTimeoutSeconds, 12));
           }
 
           final services = await device.discoverServices(
-            timeout: _seconds(_serviceTimeoutSeconds, 15),
+            timeout: seconds(_serviceTimeoutSeconds, 15),
           );
           debugPrint(
             'BLE smoke services for ${device.deviceId}: '
@@ -156,26 +157,29 @@ void main() {
             await _readSmokeCharacteristic(
               device,
               services,
-            ).timeout(_seconds(_readTimeoutSeconds, 8));
+            ).timeout(seconds(_readTimeoutSeconds, 8));
           }
           if (writeRequest != null) {
             await _writeSmokeCharacteristic(
               device,
               services,
               writeRequest,
-            ).timeout(_seconds(_writeTimeoutSeconds, 8));
+            ).timeout(seconds(_writeTimeoutSeconds, 8));
           }
-          if (candidate.shouldDisconnect) {
+          if (candidate.shouldConnect) {
             await device.disconnect(
-              timeout: _seconds(_disconnectTimeoutSeconds, 8),
+              timeout: seconds(_disconnectTimeoutSeconds, 8),
             );
           }
 
           return;
         } catch (error) {
           failures.add('${candidate.description}: $error');
-          if (candidate.shouldDisconnect) {
-            await _bestEffortDisconnect(device);
+          if (candidate.shouldConnect) {
+            await bestEffortDisconnect(
+              device,
+              timeout: seconds(_disconnectTimeoutSeconds, 8),
+            );
           }
         }
       }
@@ -200,29 +204,6 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
-}
-
-bool _supportsBleSmoke(TargetPlatform platform) {
-  return platform == TargetPlatform.android ||
-      platform == TargetPlatform.iOS ||
-      platform == TargetPlatform.macOS ||
-      platform == TargetPlatform.windows ||
-      platform == TargetPlatform.linux;
-}
-
-Future<bool> _waitForBluetoothAvailable() async {
-  final deadline = DateTime.now().add(
-    _seconds(_bluetoothReadyTimeoutSeconds, 8),
-  );
-
-  do {
-    if (await QuickBlue.isBluetoothAvailable()) {
-      return true;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-  } while (DateTime.now().isBefore(deadline));
-
-  return false;
 }
 
 Future<List<BlueScanResult>> _scanForCandidates({
@@ -255,7 +236,7 @@ Future<List<BlueScanResult>> _scanForCandidates({
     resultsByDeviceId[result.deviceId] = result;
   }, onError: errors.add);
 
-  await Future<void>.delayed(_seconds(_scanSeconds, 12));
+  await Future<void>.delayed(seconds(_scanSeconds, 12));
   await subscription.cancel();
 
   if (errors.isNotEmpty) {
@@ -277,7 +258,7 @@ Future<List<BlueScanResult>> _scanForCandidates({
   return results;
 }
 
-Future<List<_SmokeCandidate>> _smokeCandidates({
+Future<List<SmokeCandidate>> smokeCandidates({
   required ScanFilter scanFilter,
   required BleSmokeProfile profile,
   required bool shouldConnect,
@@ -286,13 +267,12 @@ Future<List<_SmokeCandidate>> _smokeCandidates({
       ? await _connectedTarget(profile)
       : null;
   if (connectedTarget != null) {
-    return <_SmokeCandidate>[
-      _SmokeCandidate(
+    return <SmokeCandidate>[
+      SmokeCandidate(
         device: connectedTarget,
         description: 'already-connected device ${connectedTarget.deviceId}',
         scanResult: null,
-        shouldConnect: false,
-        shouldDisconnect: false,
+        shouldConnect: requiresEngineAttachment,
       ),
     ];
   }
@@ -303,12 +283,11 @@ Future<List<_SmokeCandidate>> _smokeCandidates({
   );
   return scanResults
       .map(
-        (result) => _SmokeCandidate(
+        (result) => SmokeCandidate(
           device: QuickBlue.device(result.deviceId),
-          description: _describeScanResult(result),
+          description: describeScanResult(result),
           scanResult: result,
           shouldConnect: true,
-          shouldDisconnect: true,
         ),
       )
       .toList(growable: false);
@@ -331,7 +310,7 @@ Future<BluetoothDevice?> _connectedTarget(BleSmokeProfile profile) async {
   return null;
 }
 
-void _expectAdvertisement(BlueScanResult? result, BleSmokeProfile profile) {
+void expectAdvertisement(BlueScanResult? result, BleSmokeProfile profile) {
   if (result == null) {
     if (profile.expectedAdvertisedServiceUuids.isNotEmpty ||
         profile.expectedManufacturerDataHex != null ||
@@ -344,35 +323,30 @@ void _expectAdvertisement(BlueScanResult? result, BleSmokeProfile profile) {
     return;
   }
 
-  final minRssi = _minRssi == 0 ? profile.minRssi : _minRssi;
+  final minRssi = profile.minRssi;
   if (minRssi != null && result.rssi < minRssi) {
     throw StateError(
-      '${_describeScanResult(result)} RSSI is below expected minimum $minRssi.',
+      '${describeScanResult(result)} RSSI is below expected minimum $minRssi.',
     );
   }
 
-  final expectedAdvertisedServiceUuids = _definedList(
-    _expectedAdvertisedServiceUuidCsv,
-    profile.expectedAdvertisedServiceUuids,
-  );
+  final expectedAdvertisedServiceUuids = profile.expectedAdvertisedServiceUuids;
   final missingAdvertisedServices = expectedAdvertisedServiceUuids
       .where(
         (expected) => !result.serviceUuids.any(
-          (actual) => _matchesBluetoothUuid(actual, expected),
+          (actual) => matchesBluetoothUuid(actual, expected),
         ),
       )
       .toList(growable: false);
   if (missingAdvertisedServices.isNotEmpty) {
     throw StateError(
-      '${_describeScanResult(result)} did not advertise '
+      '${describeScanResult(result)} did not advertise '
       '${missingAdvertisedServices.join(', ')}. Advertised services: '
       '${result.serviceUuids.join(', ')}.',
     );
   }
 
-  final expectedManufacturerDataHex = _expectedManufacturerDataHex.isEmpty
-      ? profile.expectedManufacturerDataHex
-      : _expectedManufacturerDataHex;
+  final expectedManufacturerDataHex = profile.expectedManufacturerDataHex;
   if (expectedManufacturerDataHex != null &&
       expectedManufacturerDataHex.isNotEmpty) {
     final expected = hexBytes(
@@ -382,7 +356,7 @@ void _expectAdvertisement(BlueScanResult? result, BleSmokeProfile profile) {
     final manufacturerData = result.manufacturerData;
     if (!hasBytePrefix(manufacturerData, expected)) {
       throw StateError(
-        '${_describeScanResult(result)} did not advertise manufacturer data '
+        '${describeScanResult(result)} did not advertise manufacturer data '
         'prefix $expectedManufacturerDataHex. Actual bytes: '
         '${manufacturerData.toList()}.',
       );
@@ -391,11 +365,11 @@ void _expectAdvertisement(BlueScanResult? result, BleSmokeProfile profile) {
 
   for (final expected in profile.expectedServiceDataHex.entries) {
     final serviceData = result.serviceData.entries.where(
-      (entry) => _matchesBluetoothUuid(entry.key, expected.key),
+      (entry) => matchesBluetoothUuid(entry.key, expected.key),
     );
     if (serviceData.isEmpty) {
       throw StateError(
-        '${_describeScanResult(result)} did not advertise service data for '
+        '${describeScanResult(result)} did not advertise service data for '
         '${expected.key}.',
       );
     }
@@ -407,7 +381,7 @@ void _expectAdvertisement(BlueScanResult? result, BleSmokeProfile profile) {
       (entry) => hasBytePrefix(entry.value, expectedBytes),
     )) {
       throw StateError(
-        '${_describeScanResult(result)} did not advertise service data prefix '
+        '${describeScanResult(result)} did not advertise service data prefix '
         '${expected.value} for ${expected.key}.',
       );
     }
@@ -429,7 +403,7 @@ void _expectDiscoveredServices(
   final missing = expectedServiceUuids
       .where(
         (expected) => !serviceUuids.any(
-          (actual) => _matchesBluetoothUuid(actual, expected),
+          (actual) => matchesBluetoothUuid(actual, expected),
         ),
       )
       .toList(growable: false);
@@ -502,14 +476,6 @@ Future<void> _writeSmokeCharacteristic(
   );
 }
 
-Future<void> _bestEffortDisconnect(BluetoothDevice device) async {
-  try {
-    await device.disconnect().timeout(_seconds(_disconnectTimeoutSeconds, 8));
-  } catch (_) {
-    // The candidate may never have connected, or it may already have dropped.
-  }
-}
-
 _CharacteristicTarget? _readableSmokeCharacteristic(
   List<BluetoothService> services,
 ) {
@@ -546,11 +512,11 @@ _CharacteristicTarget? _findCharacteristic(
   String characteristicUuid,
 ) {
   for (final service in services) {
-    if (!_matchesBluetoothUuid(service.uuid, serviceUuid)) {
+    if (!matchesBluetoothUuid(service.uuid, serviceUuid)) {
       continue;
     }
     for (final characteristic in service.characteristicDetails) {
-      if (_matchesBluetoothUuid(characteristic.uuid, characteristicUuid)) {
+      if (matchesBluetoothUuid(characteristic.uuid, characteristicUuid)) {
         return _CharacteristicTarget(service, characteristic);
       }
     }
@@ -590,39 +556,44 @@ _WriteRequest? _writeRequest() {
   );
 }
 
-List<String> _csv(String value) {
-  return csvList(value);
-}
-
 List<String> _definedList(String value, List<String> fallback) {
-  return value.isEmpty ? fallback : _csv(value);
+  return value.isEmpty ? fallback : csvList(value);
 }
 
 bool? _definedBool(String value, bool? fallback) {
   return value.isEmpty ? fallback : boolFromString(value, 'Dart define');
 }
 
-BleSmokeProfile _activeProfile() {
+BleSmokeProfile activeProfile({
+  String profileName = _profileName,
+  String profileJson = _profileJson,
+  int? maxConnectAttempts =
+      const bool.hasEnvironment('QUICK_BLUE_SMOKE_MAX_CONNECT_ATTEMPTS')
+      ? _maxConnectAttempts
+      : null,
+  String advertisedServices = _expectedAdvertisedServiceUuidCsv,
+  String manufacturerData = _expectedManufacturerDataHex,
+  int minRssi = _minRssi,
+}) {
   var profile = const BleSmokeProfile();
-  if (_profileName.isNotEmpty) {
-    final builtInProfile = BleSmokeProfile.builtIn(_profileName);
+  if (profileName.isNotEmpty) {
+    final builtInProfile = BleSmokeProfile.builtIn(profileName);
     if (builtInProfile == null) {
-      throw ArgumentError('Unknown smoke profile: $_profileName.');
+      throw ArgumentError('Unknown smoke profile: $profileName.');
     }
     profile = profile.merge(builtInProfile);
   }
-  if (_profileJson.isNotEmpty) {
-    profile = profile.merge(BleSmokeProfile.fromJson(_profileJson));
+  if (profileJson.isNotEmpty) {
+    profile = profile.merge(BleSmokeProfile.fromJson(profileJson));
   }
-  return profile;
-}
-
-Duration _seconds(int value, int fallback) {
-  return Duration(seconds: _positive(value, fallback));
-}
-
-int _positive(int value, int fallback) {
-  return value > 0 ? value : fallback;
+  return profile.merge(
+    BleSmokeProfile(
+      maxConnectAttempts: maxConnectAttempts,
+      expectedAdvertisedServiceUuids: csvList(advertisedServices),
+      expectedManufacturerDataHex: manufacturerData,
+      minRssi: minRssi == 0 ? null : minRssi,
+    ),
+  );
 }
 
 int _isNamed(BlueScanResult result) {
@@ -631,33 +602,6 @@ int _isNamed(BlueScanResult result) {
 
 bool _matchesDeviceId(String left, String right) =>
     left.toLowerCase() == right.toLowerCase();
-
-bool _matchesBluetoothUuid(String left, String right) {
-  final normalizedLeft = _normalizeBluetoothUuid(left);
-  final normalizedRight = _normalizeBluetoothUuid(right);
-  return normalizedLeft != null &&
-      normalizedRight != null &&
-      normalizedLeft == normalizedRight;
-}
-
-String? _normalizeBluetoothUuid(String uuid) {
-  final cleaned = uuid.replaceAll('-', '').toLowerCase();
-  if (cleaned.length == 4) {
-    return '0000${cleaned}00001000800000805f9b34fb';
-  }
-  if (cleaned.length == 8) {
-    return '${cleaned}00001000800000805f9b34fb';
-  }
-  if (cleaned.length == 32) {
-    return cleaned;
-  }
-  return null;
-}
-
-String _describeScanResult(BlueScanResult result) {
-  final name = result.name.trim().isEmpty ? '<unnamed>' : result.name.trim();
-  return '$name (${result.deviceId}, RSSI ${result.rssi})';
-}
 
 String _describeAdvertisement(BlueScanResult result) {
   final serviceData = result.serviceData.map(
@@ -686,20 +630,18 @@ class _CharacteristicTarget {
   final BluetoothCharacteristicInfo characteristic;
 }
 
-class _SmokeCandidate {
-  _SmokeCandidate({
+class SmokeCandidate {
+  SmokeCandidate({
     required this.device,
     required this.description,
     required this.scanResult,
     required this.shouldConnect,
-    required this.shouldDisconnect,
   });
 
   final BluetoothDevice device;
   final String description;
   final BlueScanResult? scanResult;
   final bool shouldConnect;
-  final bool shouldDisconnect;
 }
 
 class _WriteRequest {

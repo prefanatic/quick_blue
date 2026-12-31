@@ -51,7 +51,15 @@ does not provide a portable reset for MTU negotiation.
 | Same-kind pending connect/disconnect | Callers share outstanding work with independent deadlines |
 | Different devices | May connect concurrently |
 
-Service discoveries coalesce; disconnect cancels pending discovery. Android
+Service discoveries for one device coalesce. Disconnect cancels pending
+discovery for that device. Each pending operation owns its own event queue,
+so other devices' results do not pass through that queue. Public service and
+completion streams still broadcast callbacks even when no discovery is pending.
+The [discovery benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/service_discovery.dart)
+measures local callback processing with synthetic simultaneous discoveries.
+It does not measure Bluetooth radio performance or physical device capacity.
+
+Android
 additionally bounds final-client teardown and ignores retired-GATT callbacks;
 this disconnect reconciliation guarantee is Android-specific.[^source4]
 Linux clear cancels its pending discovery waiter and prevents old resolution
@@ -120,6 +128,16 @@ a later operation can start a new attempt.
 [^source4]: Android GATT broker disconnect reconciliation.
 
 ## Linux client shutdown
+
+When BlueZ removes a device, Linux evicts its cache entry even if a different
+adapter owns a connection to the same remote address. A removed owner stays
+available only for lease cleanup. Discovery cannot restore it to the cache
+during detach. With no selected adapter, a cache miss follows the same last
+matching endpoint order as a connected-device refresh.
+
+If discovery or a characteristic operation needs to open a Linux connection,
+it acquires this client's lease through `connect()`. Disconnect when finished.
+Accessing an already connected system device does not itself claim the link.
 
 The [headless operator CLI](quickstart.md#headless-linux-operator-workflow) uses built-in
 connect/discovery deadlines and a Ctrl-C cancellation token, cancels scans and

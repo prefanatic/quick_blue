@@ -59,6 +59,10 @@ class CheckOkfTest(unittest.TestCase):
         self.metadata["sources"][0]["resource"] = "missing.txt"
         self.assert_error("missing source")
 
+    def test_unhashable_id_is_a_validation_error(self):
+        self.metadata['sources'][0]['id'] = ['not-a-string']
+        self.assert_error('source IDs must be unique strings')
+
     def test_duplicate_source_ids(self):
         self.metadata["sources"] *= 2
         self.assert_error("source IDs must be unique")

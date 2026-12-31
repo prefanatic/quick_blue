@@ -4,7 +4,7 @@ title: "Use the BLE explorer and test profiles"
 description: "Exercise device workflows and choose an integration test that proves the intended behavior."
 tags: ["example", "testing"]
 
-sources: [{"id": "source1", "resource": "../quick_blue/example/lib/src/ble_explorer_controller.dart"}, {"id": "source2", "resource": "../quick_blue/example/README.md"}, {"id": "source3", "resource": "../quick_blue/example/integration_test/ble_smoke_test.dart"}, {"id": "source4", "resource": "../quick_blue/example/integration_test/ble_characteristic_benchmark_test.dart"}, {"id": "lifecycle_tests", "resource": "../quick_blue/example/test/src/explorer_lifecycle_test.dart"}, {"id": "epoch_tests", "resource": "../quick_blue/example/test/src/explorer_gatt_epoch_test.dart"}, {"id": "cleanup_tests", "resource": "../quick_blue/example/test/src/ble_gatt_session_test.dart"}]
+sources: [{"id": "source1", "resource": "../quick_blue/example/lib/src/ble_explorer_controller.dart"}, {"id": "source2", "resource": "../quick_blue/example/README.md"}, {"id": "source3", "resource": "../quick_blue/example/integration_test/ble_smoke_test.dart"}, {"id": "source4", "resource": "../quick_blue/example/integration_test/ble_characteristic_benchmark_test.dart"}, {"id": "lifecycle_tests", "resource": "../quick_blue/example/test/src/explorer_lifecycle_test.dart"}, {"id": "races", "resource": "../quick_blue/example/test/src/explorer_races_test.dart"}, {"id": "controls", "resource": "../quick_blue/example/test/widget_test.dart"}, {"id": "epoch_tests", "resource": "../quick_blue/example/test/src/explorer_gatt_epoch_test.dart"}, {"id": "cleanup_tests", "resource": "../quick_blue/example/test/src/ble_gatt_session_test.dart"}]
 ---
 
 # Use the BLE explorer and test profiles
@@ -14,7 +14,32 @@ root `flutter pub get`. It provides scan controls, device selection, service
 inspection and characteristic interaction; its controller is a concrete lifecycle
 reference, not a requirement to copy its UI into your app.
 
+## Scan row updates
+
+The explorer keeps devices in first-seen order. Repeated advertisements update
+the stored result and the corresponding row. A device first scrolled into view
+uses its latest merged result. New devices, selected-device name changes and
+the scan countdown still refresh the page. Row listeners are created on demand
+and cleared on the next scan or controller shutdown.
+
+From `quick_blue/example`, run
+`flutter test benchmark/scan_rows_test.dart --reporter expanded` to compare
+visible and offscreen updates with 100 and 10,000 synthetic devices. Each case
+reports tile builds across 30 updates and median wall time per update including
+two widget pumps, after five warm-ups. This measures debug Flutter widget work
+with a fake platform. Release frame times and BLE throughput require separate
+device measurements.
+
 ## Explorer connection ownership
+
+Repeated starts share one explorer scan. Stopping or shutting down during startup
+prevents a pending start from acquiring a listener. A read that finishes after a
+selection change cannot update the new selection, even when both peripherals
+expose the same characteristic.
+
+Choose **Default** in a scan menu to clear its override. A characteristic with
+one supported write mode shows a disabled **No response** checkbox. On narrow
+screens, the detail view lets you expand or resize the event log immediately.
 
 The controller uses public `BluetoothDevice.connect(cancellationToken: ...)` and
 `disconnect(timeout: ...)`, not raw platform calls or an extra terminal-event

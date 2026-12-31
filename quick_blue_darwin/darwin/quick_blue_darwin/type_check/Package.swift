@@ -12,7 +12,6 @@ let package = Package(
     targets: [
         .target(name: "CoreBluetooth", path: "Sources/CoreBluetooth"),
         .target(name: "Flutter", path: "Sources/Flutter"),
-        .target(name: "FlutterMacOS", path: "Sources/FlutterMacOS"),
         .target(name: "UIKit", path: "Sources/UIKit"),
         .target(
             name: "AccessorySetupKit",
@@ -36,7 +35,7 @@ let package = Package(
         ),
         .testTarget(
             name: "NativeWriteTests",
-            dependencies: ["QuickBlueDarwinPluginTypeCheck", "CoreBluetooth", "Flutter", "QuickBlueRestorationSummary"],
+            dependencies: ["QuickBlueDarwinPluginTypeCheck", "CoreBluetooth", "Flutter", "AccessorySetupKit", "QuickBlueRestorationSummary"],
             path: "Tests/NativeWriteTests"
         ),
     ],

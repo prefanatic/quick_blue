@@ -59,6 +59,14 @@ class HeadlessGraphTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Flutter SDK'):
             self.fixture(mutate)
 
+    def test_inline_yaml_flutter_constraints(self):
+        for section in ['environment: {sdk: ^3.13.0, flutter: ">=3.0.0"}',
+                        'dependencies: {flutter: {sdk: flutter}}']:
+            def mutate(graph, config, snapshot):
+                (snapshot / 'dbus/pubspec.yaml').write_text('name: dbus\n' + section + '\n')
+            with self.subTest(section=section), self.assertRaisesRegex(ValueError, 'Flutter SDK'):
+                self.fixture(mutate)
+
     def test_rejects_workspace_roots(self):
         with self.assertRaisesRegex(ValueError, 'roots'):
             self.fixture(lambda graph, config, snapshot: graph.update(roots=['workspace']))
