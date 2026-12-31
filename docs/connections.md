@@ -4,7 +4,7 @@ title: "Connection lifetimes and retries"
 description: "Choose one-shot or subscription-owned connections and handle overlapping operations."
 tags: ["connections", "lifecycle"]
 
-sources: [{"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/bluetooth_device.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/src/managed_connection_lifecycle.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/bluetooth_device_connection_test.dart"}, {"id": "source4", "resource": "../quick_blue/android/src/main/kotlin/com/example/quick_blue/AndroidGattBroker.kt"}, {"id": "linux-gatt", "resource": "../quick_blue_linux/lib/src/gatt_session.dart"}, {"id": "linux-gatt-tests", "resource": "../quick_blue_linux/test/gatt_session_test.dart"}]
+sources: [{"id": "events", "resource": "../quick_blue_platform_interface/lib/src/quick_blue_platform.dart"}, {"id": "routes", "resource": "../quick_blue_platform_interface/test/connection_routes_test.dart"}, {"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/bluetooth_device.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/src/managed_connection_lifecycle.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/bluetooth_device_connection_test.dart"}, {"id": "source4", "resource": "../quick_blue/android/src/main/kotlin/com/example/quick_blue/AndroidGattBroker.kt"}, {"id": "linux-gatt", "resource": "../quick_blue_linux/lib/src/gatt_session.dart"}, {"id": "linux-gatt-tests", "resource": "../quick_blue_linux/test/gatt_session_test.dart"}]
 ---
 
 # Connection lifetimes and retries
@@ -16,6 +16,12 @@ client. Device connect/disconnect, discovery and MTU methods accept caller-local
 `timeout` and `cancellationToken` options. Neither stops native work or releases
 ownership. Disconnect when abandoning a timed-out connection; an immediate retry
 instead joins outstanding work.
+
+The default platform routes connection events to pending and managed
+operations for the matching device. The public platform stream still reports
+all devices. Each listener receives events in order. When multiple devices
+change state together, a connection can complete before a separate listener
+has drained its queue.
 
 Dart fragment with a BluetoothDevice `device`:
 
@@ -51,7 +57,15 @@ does not provide a portable reset for MTU negotiation.
 | Same-kind pending connect/disconnect | Callers share outstanding work with independent deadlines |
 | Different devices | May connect concurrently |
 
-Service discoveries coalesce; disconnect cancels pending discovery. Android
+Service discoveries for one device coalesce. Disconnect cancels pending
+discovery for that device. Each pending operation owns its own event queue,
+so other devices' results do not pass through that queue. Public service and
+completion streams still broadcast callbacks even when no discovery is pending.
+The [discovery benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/service_discovery.dart)
+measures local callback processing with synthetic simultaneous discoveries.
+It does not measure Bluetooth radio performance or physical device capacity.
+
+Android
 additionally bounds final-client teardown and ignores retired-GATT callbacks;
 this disconnect reconciliation guarantee is Android-specific.[^source4]
 Linux clear cancels its pending discovery waiter and prevents old resolution
@@ -120,6 +134,16 @@ a later operation can start a new attempt.
 [^source4]: Android GATT broker disconnect reconciliation.
 
 ## Linux client shutdown
+
+When BlueZ removes a device, Linux evicts its cache entry even if a different
+adapter owns a connection to the same remote address. A removed owner stays
+available only for lease cleanup. Discovery cannot restore it to the cache
+during detach. With no selected adapter, a cache miss follows the same last
+matching endpoint order as a connected-device refresh.
+
+If discovery or a characteristic operation needs to open a Linux connection,
+it acquires this client's lease through `connect()`. Disconnect when finished.
+Accessing an already connected system device does not itself claim the link.
 
 The [headless operator CLI](quickstart.md#headless-linux-operator-workflow) uses built-in
 connect/discovery deadlines and a Ctrl-C cancellation token, cancels scans and

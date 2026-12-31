@@ -83,9 +83,6 @@ String connectionLeaseClientName(
 
 /// Whether any bus name other than [ownedName] still holds a client membership
 /// for the same device, i.e. whether [ownedName]'s owner is the last client.
-///
-/// [ownedName] itself is excluded: its owner is releasing right now, and its own
-/// name is still visible in [busNames] at that point.
 bool hasOtherConnectionClients({
   required String deviceId,
   required int pid,

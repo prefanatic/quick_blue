@@ -5,6 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:quick_blue/quick_blue.dart';
+import 'package:quick_blue_example/src/ble_smoke_profile.dart' show csvList;
+
+import 'support/ble_test_support.dart';
 
 const _scanSeconds = int.fromEnvironment(
   'QUICK_BLUE_BENCHMARK_SCAN_SECONDS',
@@ -102,7 +105,7 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('BLE characteristic notification and read benchmark', (_) async {
-    if (!_supportsBleBenchmark(defaultTargetPlatform)) {
+    if (!supportsNativeBle(defaultTargetPlatform)) {
       markTestSkipped(
         'This benchmark targets platforms supported by quick_blue.',
       );
@@ -148,21 +151,22 @@ void main() {
       return;
     }
 
-    final bluetoothAvailable = await _waitForBluetoothAvailable();
+    final bluetoothAvailable = await waitForBluetooth(
+      _bluetoothReadyTimeoutSeconds,
+    );
     if (!bluetoothAvailable) {
       fail(
         'Bluetooth is not powered on, unavailable, or permission was denied.',
       );
     }
 
-    final target = await _benchmarkTarget();
+    final target = await benchmarkTarget();
     if (target == null) {
       markTestSkipped('No BLE device matched the benchmark target.');
       return;
     }
 
     final device = target.device;
-    final connectedByBenchmark = target.shouldDisconnect;
     final result = <String, Object?>{
       'target': target.description,
       'platform': defaultTargetPlatform.name,
@@ -173,11 +177,11 @@ void main() {
 
     try {
       if (target.shouldConnect) {
-        await device.connect().timeout(_seconds(_connectTimeoutSeconds, 15));
+        await device.connect().timeout(seconds(_connectTimeoutSeconds, 15));
       }
 
       final services = await device.discoverServices().timeout(
-        _seconds(_serviceTimeoutSeconds, 15),
+        seconds(_serviceTimeoutSeconds, 15),
       );
       final notifyInfo = _findCharacteristic(
         services,
@@ -254,8 +258,8 @@ void main() {
         )).toJson();
       }
     } finally {
-      if (connectedByBenchmark) {
-        await _bestEffortDisconnect(device);
+      if (target.shouldConnect) {
+        await bestEffortDisconnect(device);
       }
     }
 
@@ -266,61 +270,38 @@ void main() {
       }),
       wrapWidth: 1024,
     );
-  }, timeout: Timeout(_seconds(_durationSeconds + 180, 210)));
+  }, timeout: Timeout(seconds(_durationSeconds + 180, 210)));
 }
 
-bool _supportsBleBenchmark(TargetPlatform platform) {
-  return platform == TargetPlatform.android ||
-      platform == TargetPlatform.iOS ||
-      platform == TargetPlatform.macOS ||
-      platform == TargetPlatform.windows ||
-      platform == TargetPlatform.linux;
-}
-
-Future<bool> _waitForBluetoothAvailable() async {
-  final deadline = DateTime.now().add(
-    _seconds(_bluetoothReadyTimeoutSeconds, 8),
-  );
-
-  do {
-    if (await QuickBlue.isBluetoothAvailable()) {
-      return true;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-  } while (DateTime.now().isBefore(deadline));
-
-  return false;
-}
-
-Future<_BenchmarkTarget?> _benchmarkTarget() async {
-  final connected = await _connectedTarget();
+Future<BenchmarkTarget?> benchmarkTarget({
+  String deviceId = _targetDeviceId,
+}) async {
+  final connected = await _connectedTarget(deviceId);
   if (connected != null) {
-    return _BenchmarkTarget(
+    return BenchmarkTarget(
       device: connected,
       description: 'already-connected device ${connected.deviceId}',
-      shouldConnect: false,
-      shouldDisconnect: false,
+      shouldConnect: requiresEngineAttachment,
     );
   }
 
-  final result = await _scanForTarget();
+  final result = await _scanForTarget(deviceId);
   if (result == null) {
     return null;
   }
-  return _BenchmarkTarget(
+  return BenchmarkTarget(
     device: QuickBlue.device(result.deviceId),
     description: _describeScanResult(result),
     shouldConnect: true,
-    shouldDisconnect: true,
   );
 }
 
-Future<BluetoothDevice?> _connectedTarget() async {
-  if (_targetDeviceId.isEmpty) {
+Future<BluetoothDevice?> _connectedTarget(String targetId) async {
+  if (targetId.isEmpty) {
     return null;
   }
 
-  final serviceUuids = _csv(_scanServiceUuidCsv);
+  final serviceUuids = csvList(_scanServiceUuidCsv);
   final lookupServiceUuids = serviceUuids.isEmpty
       ? <String>[_notifyServiceUuid]
       : serviceUuids;
@@ -328,18 +309,18 @@ Future<BluetoothDevice?> _connectedTarget() async {
     serviceUuids: lookupServiceUuids,
   );
   for (final device in connectedDevices) {
-    if (_matchesDeviceId(device.deviceId, _targetDeviceId)) {
+    if (_matchesDeviceId(device.deviceId, targetId)) {
       return device;
     }
   }
   return null;
 }
 
-Future<BlueScanResult?> _scanForTarget() async {
+Future<BlueScanResult?> _scanForTarget(String targetId) async {
   final namePattern = _targetNamePattern.isEmpty
       ? null
       : RegExp(_targetNamePattern, caseSensitive: false);
-  final serviceUuids = _csv(_scanServiceUuidCsv);
+  final serviceUuids = csvList(_scanServiceUuidCsv);
   final matches = <String, BlueScanResult>{};
   final errors = <Object>[];
 
@@ -347,8 +328,8 @@ Future<BlueScanResult?> _scanForTarget() async {
       QuickBlue.scanResults(
         scanFilter: ScanFilter(serviceUuids: serviceUuids),
       ).listen((result) {
-        if (_targetDeviceId.isNotEmpty &&
-            !_matchesDeviceId(result.deviceId, _targetDeviceId)) {
+        if (targetId.isNotEmpty &&
+            !_matchesDeviceId(result.deviceId, targetId)) {
           return;
         }
         if (namePattern != null && !namePattern.hasMatch(result.name)) {
@@ -357,7 +338,7 @@ Future<BlueScanResult?> _scanForTarget() async {
         matches[result.deviceId] = result;
       }, onError: errors.add);
 
-  await Future<void>.delayed(_seconds(_scanSeconds, 12));
+  await Future<void>.delayed(seconds(_scanSeconds, 12));
   await subscription.cancel();
 
   if (errors.isNotEmpty) {
@@ -390,7 +371,6 @@ Future<_NotificationBenchmarkResult> _measureNotifications({
   var bytes = 0;
   var count = 0;
   var writeBytes = 0;
-  var previousMicros = 0;
   var firstMicros = 0;
   var lastMicros = 0;
   var lastSequence = -1;
@@ -405,9 +385,8 @@ Future<_NotificationBenchmarkResult> _measureNotifications({
     if (count == 0) {
       firstMicros = now;
     } else {
-      intervals.add(now - previousMicros);
+      intervals.add(now - lastMicros);
     }
-    previousMicros = now;
     lastMicros = now;
     count++;
     bytes += value.length;
@@ -458,12 +437,10 @@ Future<_NotificationBenchmarkResult> _measureNotifications({
         final writeStopwatch = Stopwatch()..start();
         await writeCharacteristic.write(writeCommand, writeMode);
         writeBytes += writeCommand.length;
-        await waiter.future.timeout(_seconds(_notifyWriteTimeoutSeconds, 5));
+        await waiter.future.timeout(seconds(_notifyWriteTimeoutSeconds, 5));
         writeStopwatch.stop();
         writeLatencies.add(writeStopwatch.elapsedMicroseconds);
-        if (identical(notificationWaiter, waiter)) {
-          notificationWaiter = null;
-        }
+        notificationWaiter = null;
 
         if (_notifyWriteDelayMilliseconds > 0 && index != writeIterations - 1) {
           await Future<void>.delayed(
@@ -472,7 +449,7 @@ Future<_NotificationBenchmarkResult> _measureNotifications({
         }
       }
     } else {
-      await Future<void>.delayed(_seconds(_durationSeconds, 30));
+      await Future<void>.delayed(seconds(_durationSeconds, 30));
     }
   } finally {
     notificationWaiter = null;
@@ -484,17 +461,13 @@ Future<_NotificationBenchmarkResult> _measureNotifications({
         BleInputProperty.disabled,
       );
     }
-    if (stopwatch.isRunning) {
-      stopwatch.stop();
-    }
+    stopwatch.stop();
   }
 
   final activeMicros = count < 2 ? 0 : lastMicros - firstMicros;
-  final elapsedMicros = stopwatch.elapsedMicroseconds;
   return _NotificationBenchmarkResult(
     duration: stopwatch.elapsed,
     activeDurationMicros: activeMicros,
-    elapsedMicros: elapsedMicros,
     count: count,
     bytes: bytes,
     intervals: intervals,
@@ -524,7 +497,7 @@ Future<_ReadBenchmarkResult> _measureReads({
   for (var index = 0; index < _readIterations; index++) {
     final readStopwatch = Stopwatch()..start();
     final value = await characteristic.read().timeout(
-      _seconds(_readTimeoutSeconds, 5),
+      seconds(_readTimeoutSeconds, 5),
     );
     readStopwatch.stop();
     latencies.add(readStopwatch.elapsedMicroseconds);
@@ -540,7 +513,6 @@ Future<_ReadBenchmarkResult> _measureReads({
   totalStopwatch.stop();
   return _ReadBenchmarkResult(
     duration: totalStopwatch.elapsed,
-    elapsedMicros: totalStopwatch.elapsedMicroseconds,
     count: latencies.length,
     bytes: bytes,
     latencies: latencies,
@@ -623,14 +595,6 @@ int? _readSequence(Uint8List value) {
   return sequence;
 }
 
-Future<void> _bestEffortDisconnect(BluetoothDevice device) async {
-  try {
-    await device.disconnect().timeout(const Duration(seconds: 5));
-  } catch (_) {
-    // Best effort cleanup after benchmark completion or failure.
-  }
-}
-
 String _describeScanResult(BlueScanResult result) {
   final name = result.name.isEmpty ? '<unnamed>' : result.name;
   return '$name (${result.deviceId}, RSSI=${result.rssi})';
@@ -642,41 +606,8 @@ bool _matchesDeviceId(String left, String right) {
   return left.toLowerCase() == right.toLowerCase();
 }
 
-bool _matchesUuid(String left, String right) {
-  if (left == right) {
-    return true;
-  }
-  final normalizedLeft = _normalizeUuid(left);
-  final normalizedRight = _normalizeUuid(right);
-  return normalizedLeft != null &&
-      normalizedRight != null &&
-      normalizedLeft == normalizedRight;
-}
-
-String? _normalizeUuid(String uuid) {
-  final cleaned = uuid.replaceAll('-', '').toLowerCase();
-  if (cleaned.length == 4) {
-    return '0000${cleaned}00001000800000805f9b34fb';
-  }
-  if (cleaned.length == 8) {
-    return '${cleaned}00001000800000805f9b34fb';
-  }
-  if (cleaned.length == 32) {
-    return cleaned;
-  }
-  return null;
-}
-
-List<String> _csv(String value) {
-  if (value.trim().isEmpty) {
-    return const <String>[];
-  }
-  return value
-      .split(',')
-      .map((entry) => entry.trim())
-      .where((entry) => entry.isNotEmpty)
-      .toList(growable: false);
-}
+bool _matchesUuid(String left, String right) =>
+    left == right || matchesBluetoothUuid(left, right);
 
 Uint8List _hexBytes(String value) {
   final cleaned = value.replaceAll(RegExp(r'[\s:_-]'), '');
@@ -698,26 +629,16 @@ String _hex(Uint8List value) {
   return value.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
 }
 
-Duration _seconds(int value, int fallback) {
-  return Duration(seconds: value <= 0 ? fallback : value);
-}
-
-extension<T> on List<T> {
-  T? get firstOrNull => this.isEmpty ? null : first;
-}
-
-class _BenchmarkTarget {
-  _BenchmarkTarget({
+class BenchmarkTarget {
+  BenchmarkTarget({
     required this.device,
     required this.description,
     required this.shouldConnect,
-    required this.shouldDisconnect,
   });
 
   final BluetoothDevice device;
   final String description;
   final bool shouldConnect;
-  final bool shouldDisconnect;
 }
 
 class _ResolvedCharacteristic {
@@ -731,7 +652,6 @@ class _NotificationBenchmarkResult {
   _NotificationBenchmarkResult({
     required this.duration,
     required this.activeDurationMicros,
-    required this.elapsedMicros,
     required this.count,
     required this.bytes,
     required this.intervals,
@@ -743,7 +663,6 @@ class _NotificationBenchmarkResult {
 
   final Duration duration;
   final int activeDurationMicros;
-  final int elapsedMicros;
   final int count;
   final int bytes;
   final List<int> intervals;
@@ -753,6 +672,7 @@ class _NotificationBenchmarkResult {
   final _NotifyWriteBenchmarkResult? commandWrites;
 
   Map<String, Object?> toJson() {
+    final elapsedMicros = duration.inMicroseconds;
     return <String, Object?>{
       'elapsedMilliseconds': duration.inMilliseconds,
       'activeMilliseconds': activeDurationMicros / 1000,
@@ -794,19 +714,18 @@ class _NotifyWriteBenchmarkResult {
 class _ReadBenchmarkResult {
   _ReadBenchmarkResult({
     required this.duration,
-    required this.elapsedMicros,
     required this.count,
     required this.bytes,
     required this.latencies,
   });
 
   final Duration duration;
-  final int elapsedMicros;
   final int count;
   final int bytes;
   final List<int> latencies;
 
   Map<String, Object?> toJson() {
+    final elapsedMicros = duration.inMicroseconds;
     return <String, Object?>{
       'elapsedMilliseconds': duration.inMilliseconds,
       'count': count,

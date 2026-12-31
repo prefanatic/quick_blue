@@ -9,6 +9,7 @@ import 'package:quick_blue_core/quick_blue_core.dart';
 import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart'
     show QuickBluePlatform;
 
+import 'src/background_operation.dart';
 import 'src/l2cap_endpoint.dart';
 import 'src/connection_ownership.dart';
 import 'src/dbus_connection_lease.dart';
@@ -39,14 +40,13 @@ class QuickBlueLinux extends QuickBluePlatform {
        ) {
     _scanSession = LinuxScanSession(
       client: _client,
-      acceptsDevice: (device) =>
-          adapterAddress == null || device.adapter.address == adapterAddress,
+      acceptsDevice: _matchesAdapter,
       onTrackDevice: (device) => _devices[device.address] = device,
       logger: _logger,
     );
     _gattSession = LinuxGattSession(
       getDevice: _getDeviceOrThrow,
-      ensureConnected: _ensureConnectedDevice,
+      ensureConnected: _ensureGattConnection,
       handleServiceDiscovered: handleServiceDiscovered,
       onServiceDiscoveryComplete: (deviceId) =>
           onServiceDiscoveryComplete(deviceId),
@@ -169,6 +169,8 @@ class QuickBlueLinux extends QuickBluePlatform {
   final Map<String, BlueZDevice> _devices = <String, BlueZDevice>{};
   // Native targets follow the held lease, not the refreshable discovery cache.
   final Map<String, BlueZDevice> _ownedDevices = <String, BlueZDevice>{};
+  // A removed endpoint is retained only for lease cleanup, including retries.
+  final Set<String> _removedOwners = {};
   final Map<String, Future<void>> _connecting = <String, Future<void>>{};
   // Explicit disconnect includes notification release and state cleanup, not
   // just the lease detach (which native callbacks may independently reenter).
@@ -180,7 +182,6 @@ class QuickBlueLinux extends QuickBluePlatform {
   StreamSubscription<BlueZDevice>? _deviceAddedSubscription;
   StreamSubscription<BlueZDevice>? _deviceRemovedSubscription;
 
-  BlueZAdapter? _activeAdapter;
   BlueZAdapter? _scanAdapter;
   Future<void>? _scanOperation;
   late final LinuxScanSession _scanSession;
@@ -214,7 +215,7 @@ class QuickBlueLinux extends QuickBluePlatform {
     try {
       await _client.connect();
 
-      _activeAdapter = _selectPoweredAdapter();
+      _selectPoweredAdapter();
 
       _deviceAddedSubscription ??= _client.deviceAdded.listen(
         _onDeviceAdd,
@@ -267,29 +268,27 @@ class QuickBlueLinux extends QuickBluePlatform {
   @override
   Future<bool> isBluetoothAvailable() async {
     await _ensureInitialized();
-    _activeAdapter = _selectPoweredAdapter();
-    return _activeAdapter != null;
+    return _selectPoweredAdapter() != null;
   }
 
   @override
   Stream<BlueBluetoothState> get bluetoothStateEvents {
     return Stream.multi((controller) {
-      final adapterSubscriptions = <StreamSubscription<List<String>>>[];
-      final watchedAdapterAddresses = <String>{};
+      final adapterSubscriptions = <String, _BlueZPropertySubscription>{};
       StreamSubscription<BlueZAdapter>? adapterAddedSubscription;
       StreamSubscription<BlueZAdapter>? adapterRemovedSubscription;
       var canceled = false;
 
       void emitState() {
         final adapters = _client.adapters;
-        _activeAdapter = _selectPoweredAdapter();
+        final activeAdapter = _selectPoweredAdapter();
         if (adapters.isEmpty ||
             (adapterAddress != null &&
                 !adapters.any(
                   (adapter) => adapter.address == adapterAddress,
                 ))) {
           controller.add(BlueBluetoothState.unavailable);
-        } else if (_activeAdapter != null) {
+        } else if (activeAdapter != null) {
           controller.add(BlueBluetoothState.poweredOn);
         } else {
           controller.add(BlueBluetoothState.poweredOff);
@@ -297,11 +296,9 @@ class QuickBlueLinux extends QuickBluePlatform {
       }
 
       void watchAdapter(BlueZAdapter adapter) {
-        if (!watchedAdapterAddresses.add(adapter.address)) {
-          return;
-        }
-        adapterSubscriptions.add(
-          adapter.propertiesChanged.listen((properties) {
+        adapterSubscriptions.putIfAbsent(
+          adapter.address,
+          () => adapter.propertiesChanged.listen((properties) {
             if (properties.contains('Powered')) {
               emitState();
             }
@@ -326,7 +323,16 @@ class QuickBlueLinux extends QuickBluePlatform {
               watchAdapters();
               emitState();
             }, onError: controller.addError);
-            adapterRemovedSubscription = _client.adapterRemoved.listen((_) {
+            adapterRemovedSubscription = _client.adapterRemoved.listen((
+              removed,
+            ) {
+              final retired = adapterSubscriptions.remove(removed.address);
+              if (retired != null) {
+                _logger.observe(
+                  retired.cancel(),
+                  'Unable to retire removed adapter ${removed.address}',
+                );
+              }
               watchAdapters();
               emitState();
             }, onError: controller.addError);
@@ -340,7 +346,7 @@ class QuickBlueLinux extends QuickBluePlatform {
         canceled = true;
         await adapterAddedSubscription?.cancel();
         await adapterRemovedSubscription?.cancel();
-        for (final subscription in adapterSubscriptions) {
+        for (final subscription in adapterSubscriptions.values) {
           await subscription.cancel();
         }
       };
@@ -357,8 +363,7 @@ class QuickBlueLinux extends QuickBluePlatform {
     // scan can replace ownership, even when adapter selection has changed.
     if (_scanAdapter != null) await _stopScan();
 
-    _activeAdapter = _selectPoweredAdapter();
-    final adapter = _activeAdapter;
+    final adapter = _selectPoweredAdapter();
     if (adapter == null) {
       throw const QuickBlueException(
         code: QuickBlueErrorCode.unavailable,
@@ -397,18 +402,47 @@ class QuickBlueLinux extends QuickBluePlatform {
   }
 
   void _onDeviceAdd(BlueZDevice device) {
-    if (!_matchesAdapter(device)) return;
     _scanSession.deviceAdded(device);
   }
 
+  // BlueZ returns new wrappers for the same device. Their property stream
+  // belongs to the underlying interface and changes on removal/recreation,
+  // even if the adapter, remote address and D-Bus path are reused.
+  bool _sameEndpoint(BlueZDevice a, BlueZDevice b) =>
+      identical(a, b) ||
+      (a.propertiesChanged == b.propertiesChanged && a.path == b.path);
+
+  BlueZDevice? _activeOwner(String id) =>
+      _removedOwners.contains(id) ? null : _ownedDevices[id];
+
   void _onDeviceRemoved(BlueZDevice device) {
-    if (!_matchesAdapter(device)) return;
-    final owned = _ownedDevices[device.address];
-    if (owned != null && !identical(owned, device)) return;
-    _observeBackgroundOperation(
-      _clearDeviceState(device.address, removeDevice: true),
-      'Unable to clear removed device ${device.address}',
+    // Match the retained endpoint directly. The adapter may already be gone
+    // from the object manager, in which case device.adapter throws.
+    final id = device.address;
+    final owned = _activeOwner(id);
+    final cached = _devices[id];
+    final target = owned ?? cached;
+    // The cache may point to a different adapter than the held lease.
+    if (cached != null && _sameEndpoint(cached, device)) {
+      _devices.remove(id);
+    }
+    if (target == null || !_sameEndpoint(target, device)) return;
+    if (owned != null) _removedOwners.add(id);
+    if (_disconnecting.containsKey(id)) return;
+    _connecting.remove(id);
+    // Retire this lifetime before a later connect can claim its replacement.
+    // BlueZ has already removed the device, so there is no native disconnect.
+    final cleanup = _disconnecting[id] = Future<void>.microtask(
+      () => _disconnect(id, target, disconnectNative: false, removed: true),
     );
+    _logger.observe(cleanup, 'Unable to clear removed device $id');
+    if (owned != null || _devicePropertySubscriptions.containsKey(id)) {
+      _emitConnectionState(
+        id,
+        BlueConnectionState.disconnected,
+        BleStatus.success,
+      );
+    }
   }
 
   static final _nonHexDigit = RegExp('[^0-9a-f]');
@@ -433,11 +467,7 @@ class QuickBlueLinux extends QuickBluePlatform {
         BlueZUUID.fromString(canonicalToDashed(uuid)),
     ];
     return _devices.values
-        .where(
-          (device) =>
-              adapterAddress == null ||
-              device.adapter.address == adapterAddress,
-        )
+        .where(_matchesAdapter)
         .where((device) => device.connected)
         .where(
           (device) =>
@@ -453,6 +483,10 @@ class QuickBlueLinux extends QuickBluePlatform {
   @override
   Future<void> connect(String deviceId) async {
     await _ensureInitialized();
+    return _beginConnect(deviceId);
+  }
+
+  Future<void> _beginConnect(String deviceId) {
     final existing = _connecting[deviceId];
     if (existing != null) return existing;
     late final Future<void> pending;
@@ -466,7 +500,7 @@ class QuickBlueLinux extends QuickBluePlatform {
       }
     });
     _connecting[deviceId] = pending;
-    await pending;
+    return pending;
   }
 
   Future<void> _connect(String deviceId, bool Function() isCurrent) async {
@@ -483,9 +517,21 @@ class QuickBlueLinux extends QuickBluePlatform {
 
     // Settle the whole old transition before selecting a target or touching
     // observers: a held StopNotify or late clear must not destroy a newer link.
+    checkCurrent();
     await _disconnecting[deviceId];
     checkCurrent();
     final device = _getDeviceOrThrow(deviceId);
+
+    // A failed removal can leave the old adapter's lease pending. Release
+    // that identity before registering a replacement at the same address.
+    if (_removedOwners.contains(deviceId)) {
+      await _detachDevice(
+        _ownedDevices[deviceId]!,
+        onLastClient: () async {},
+        retireConnect: false,
+      );
+      checkCurrent();
+    }
 
     // This observer belongs to the previous connection. Retire it before lease
     // registration/native connect can suspend, so a delayed disconnected event
@@ -495,6 +541,7 @@ class QuickBlueLinux extends QuickBluePlatform {
 
     // Capture the actual BlueZ adapter, including for default selection. Retain
     // this identity through detach even if the cached device is later replaced.
+    _ownedDevices.putIfAbsent(deviceId, () => device);
     try {
       await _connectionOwnership.attach(
         deviceId,
@@ -502,6 +549,7 @@ class QuickBlueLinux extends QuickBluePlatform {
         isCurrent: isCurrent,
       );
     } catch (error, stackTrace) {
+      _forgetReleasedDevice(device);
       // Failed reattach retains the cleanup target. Keep observing it for a
       // later spontaneous disconnect, without hiding the registration error.
       if (isCurrent() && _connectionOwnership.owns(deviceId)) {
@@ -518,6 +566,8 @@ class QuickBlueLinux extends QuickBluePlatform {
       Error.throwWithStackTrace(error, stackTrace);
     }
     checkCurrent();
+    // A spontaneous detach joined by attach may have released the previous
+    // cleanup target while registration was suspended.
     _ownedDevices.putIfAbsent(deviceId, () => device);
 
     try {
@@ -561,7 +611,9 @@ class QuickBlueLinux extends QuickBluePlatform {
   Future<void> disconnect(String deviceId) async {
     // Shutdown may detach already-owned devices after closing the public gate.
     if (!_closed) await _ensureInitialized();
-    if (!_connectionOwnership.owns(deviceId) &&
+    final owns = _connectionOwnership.owns(deviceId);
+    if (!owns &&
+        !_connecting.containsKey(deviceId) &&
         !_disconnecting.containsKey(deviceId)) {
       throw QuickBlueException(
         code: QuickBlueErrorCode.invalidState,
@@ -574,11 +626,17 @@ class QuickBlueLinux extends QuickBluePlatform {
     // Retire only the connect preceding this request, before cleanup suspends;
     // a later reconnect may intentionally wait for that same teardown.
     _connecting.remove(deviceId);
-    final device = _getDeviceOrThrow(deviceId);
-    await _disconnecting.putIfAbsent(
-      deviceId,
-      () => Future<void>.microtask(() => _disconnect(deviceId, device)),
-    );
+    await _disconnecting.putIfAbsent(deviceId, () {
+      final device = _ownedDevices[deviceId] ?? _getDeviceOrThrow(deviceId);
+      return Future<void>.microtask(
+        () => _disconnect(
+          deviceId,
+          device,
+          disconnectNative: owns,
+          removed: _removedOwners.contains(deviceId),
+        ),
+      );
+    });
     // A joining facade request may have subscribed after the native event.
     // Publish completion after clear, before waiting reconnects can emit state.
     _emitConnectionState(
@@ -588,13 +646,30 @@ class QuickBlueLinux extends QuickBluePlatform {
     );
   }
 
-  Future<void> _disconnect(String deviceId, BlueZDevice device) async {
+  Future<void> _disconnect(
+    String deviceId,
+    BlueZDevice device, {
+    required bool disconnectNative,
+    bool removed = false,
+  }) async {
     try {
+      if (removed) {
+        await _clearDeviceState(deviceId, removeDevice: false);
+        await _detachDevice(
+          device,
+          onLastClient: () async {},
+          retireConnect: false,
+        );
+        return;
+      }
       await _gattSession.stopNotificationsForClient(deviceId);
       await runDisconnectRequest(deviceId, () async {
         await _detachDevice(
           device,
           onLastClient: () async {
+            // Disconnect during first registration must release the eventual
+            // lease without disconnecting a link we never tried to open.
+            if (!disconnectNative || _removedOwners.contains(deviceId)) return;
             try {
               await device.disconnect();
             } on BlueZNotConnectedException {
@@ -648,7 +723,7 @@ class QuickBlueLinux extends QuickBluePlatform {
     await _ensureInitialized();
     final device = _getDeviceOrThrow(deviceId);
 
-    await _ensureConnectedDevice(device);
+    await _ensureGattConnection(device);
     await _gattSession.discoverServices(device);
   }
 
@@ -771,9 +846,10 @@ class QuickBlueLinux extends QuickBluePlatform {
 
   BlueZDevice _getDeviceOrThrow(String deviceId, {String? operation}) {
     final device =
-        _ownedDevices[deviceId] ??
+        _activeOwner(deviceId) ??
         _devices[deviceId] ??
-        _client.devices.firstWhereOrNull(
+        // Match the last entry a connectedDevices refresh would cache.
+        _client.devices.lastWhereOrNull(
           (d) => d.address == deviceId && _matchesAdapter(d),
         );
     if (device == null ||
@@ -810,9 +886,45 @@ class QuickBlueLinux extends QuickBluePlatform {
       onLastClient: onLastClient,
       onStart: retireConnect ? () => _connecting.remove(deviceId) : null,
     );
+    _forgetReleasedDevice(device);
+  }
+
+  void _forgetReleasedDevice(BlueZDevice device) {
+    final deviceId = device.address;
     if (!_connectionOwnership.owns(deviceId) &&
         identical(_ownedDevices[deviceId], device)) {
       _ownedDevices.remove(deviceId);
+      _removedOwners.remove(deviceId);
+    }
+  }
+
+  Future<void> _ensureGattConnection(BlueZDevice device) async {
+    if (device.connected) {
+      // Preserve access to an already-connected system device without
+      // claiming ownership of a connection opened by another application.
+      await _watchDeviceProperties(device);
+      return;
+    }
+    // A notification operation may hold the queue that disconnect drains.
+    // Never wait behind that disconnect. Register synchronously so a later
+    // disconnect can retire this request before its microtask runs.
+    if (_disconnecting.containsKey(device.address)) {
+      throw QuickBlueException(
+        code: QuickBlueErrorCode.cancelled,
+        deviceId: device.address,
+        operation: 'gatt',
+        message: 'The device is disconnecting.',
+      );
+    }
+    await _beginConnect(device.address);
+    final owned = _ownedDevices[device.address];
+    if (owned == null || !_sameEndpoint(owned, device)) {
+      throw QuickBlueException(
+        code: QuickBlueErrorCode.cancelled,
+        deviceId: device.address,
+        operation: 'gatt',
+        message: 'The device changed during GATT setup.',
+      );
     }
   }
 
@@ -861,11 +973,11 @@ class QuickBlueLinux extends QuickBluePlatform {
               : BlueConnectionState.disconnected;
           _emitConnectionState(deviceId, state, BleStatus.success);
           if (!device.connected) {
-            _observeBackgroundOperation(
+            _logger.observe(
               _detachDevice(device, onLastClient: () async {}),
               'Unable to detach the connection client for $deviceId',
             );
-            _observeBackgroundOperation(
+            _logger.observe(
               _gattSession.clearNotificationSubscriptions(deviceId),
               'Unable to clear notification subscriptions for $deviceId',
             );
@@ -888,15 +1000,12 @@ class QuickBlueLinux extends QuickBluePlatform {
     _devicePropertySubscriptions[deviceId] = subscription;
   }
 
-  Future<void> _waitForConnected(
-    BlueZDevice device, {
-    Duration timeout = const Duration(seconds: 15),
-  }) async {
+  Future<void> _waitForConnected(BlueZDevice device) async {
     return waitForDeviceProperty(
       device,
       propertyName: 'Connected',
       isReady: () => device.connected,
-      timeout: timeout,
+      timeout: const Duration(seconds: 15),
     );
   }
 
@@ -942,25 +1051,7 @@ class QuickBlueLinux extends QuickBluePlatform {
     String key,
   ) async {
     final subscription = subscriptions.remove(key);
-    await _cancelSubscription(subscription);
-  }
-
-  Future<void> _cancelSubscription<T>(
-    StreamSubscription<T>? subscription,
-  ) async {
     await subscription?.cancel();
-  }
-
-  void _observeBackgroundOperation(
-    Future<void> operation,
-    String failureMessage,
-  ) {
-    operation.then<void>(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        _logger.warning(failureMessage, error, stackTrace);
-      },
-    );
   }
 }
 

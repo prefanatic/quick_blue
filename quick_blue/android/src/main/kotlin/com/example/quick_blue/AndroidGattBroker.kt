@@ -55,8 +55,10 @@ internal class GattOperation<Resource>(
     val onComplete: (Int, ByteArray?) -> Unit = { _, _ -> },
     val onStartFailed: () -> Unit = {},
     val onDisconnected: () -> Unit = {},
+    val rollback: () -> Unit = {},
 ) {
-    fun canDeliver(): Boolean = client?.isGattClientAttached != false
+    var detached = false
+    fun canDeliver(): Boolean = !detached && client?.isGattClientAttached != false
 }
 
 internal data class NotificationTransition(
@@ -142,7 +144,25 @@ internal object AndroidGattBroker {
     private val connectionClients = ConnectionClientSet<AndroidGattClient>()
     private val notificationClaims =
         NotificationClaimSet<NotificationKey, AndroidGattClient, PlatformBleInputProperty>()
-    private val operationQueue = GattOperationQueue(::gatt)
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val operationQueue = GattOperationQueue(
+        resourceProvider = ::sharedGatt,
+        onStarted = ::watchOperation,
+        onFinished = { handler.removeCallbacksAndMessages(it) },
+    )
+
+    // A late callback carries no operation ID. Retire the whole link rather
+    // than allow it to settle a subsequent operation of the same kind.
+    private fun watchOperation(operation: GattOperation<BluetoothGatt>, gatt: BluetoothGatt) {
+        handler.postAtTime({
+            synchronized(lock) {
+                if (operationQueue.isActive(operation)) {
+                    completeDisconnection(gatt, BluetoothGatt.GATT_FAILURE, false)
+                }
+            }
+        }, operation, android.os.SystemClock.uptimeMillis() + 30_000L)
+    }
+
     private val pendingDisconnects = PendingDisconnectReconciler<BluetoothGatt>(
         timeoutMilliseconds = DISCONNECT_RECONCILIATION_TIMEOUT_MILLISECONDS,
         schedule = { delayMilliseconds, action ->
@@ -165,8 +185,6 @@ internal object AndroidGattBroker {
             }
         }
 
-    fun sharedGatt(deviceId: String): BluetoothGatt? = gatt(deviceId)
-
     fun connect(
         client: AndroidGattClient,
         context: Context,
@@ -177,8 +195,7 @@ internal object AndroidGattBroker {
             val existingGatt = knownGatts[deviceId]
             if (existingGatt != null) {
                 when (connectionStates[deviceId]) {
-                    BluetoothGatt.STATE_DISCONNECTING,
-                    BluetoothGatt.STATE_DISCONNECTED -> throw FlutterError(
+                    BluetoothGatt.STATE_DISCONNECTING -> throw FlutterError(
                         "DeviceBusy",
                         "The shared connection to $deviceId is still disconnecting",
                         null
@@ -217,6 +234,7 @@ internal object AndroidGattBroker {
     fun disconnect(client: AndroidGattClient, deviceId: String): List<NotificationKey> {
         val plan = synchronized(lock) {
             if (!connectionClients.contains(deviceId, client)) return@synchronized null
+            operationQueue.detach(deviceId, client)
             val detachOnly = connectionClients.clientCount(deviceId) > 1
             val gatt = if (detachOnly) {
                 connectionClients.detach(deviceId, client)
@@ -281,6 +299,7 @@ internal object AndroidGattBroker {
         val gattsToClose = mutableListOf<BluetoothGatt>()
         val unclaimed = synchronized(lock) {
             connectionClients.deviceIdsFor(client).forEach { deviceId ->
+                operationQueue.detach(deviceId, client)
                 if (connectionClients.detach(deviceId, client)) {
                     operationQueue.failPending(deviceId)
                     connectionStates.remove(deviceId)
@@ -303,7 +322,27 @@ internal object AndroidGattBroker {
         return unclaimed
     }
 
-    fun enqueue(operation: GattOperation<BluetoothGatt>) = operationQueue.enqueue(operation)
+    fun enqueue(operation: GattOperation<BluetoothGatt>) = synchronized(lock) {
+        if (operation.client != null && attachedGatt(operation.client, operation.deviceId) == null) {
+            if (operation.canDeliver()) dispatchOnMain(operation.onDisconnected)
+        } else {
+            operationQueue.enqueue(operation)
+        }
+    }
+
+    private fun complete(
+        gatt: BluetoothGatt,
+        kind: GattOperationKind,
+        status: Int,
+    ): GattOperation<BluetoothGatt>? = synchronized(lock) {
+        if (!isCurrentGatt(gatt)) return null
+        operationQueue.complete(gatt.device.address, kind, status)?.takeIf { it.canDeliver() }
+    }
+
+    fun canDisableNotifications(key: NotificationKey, gatt: BluetoothGatt): Boolean =
+        synchronized(lock) {
+            knownGatts.isCurrent(key.deviceId, gatt) && !notificationClaims.isClaimed(key)
+        }
 
     fun updateNotificationClaim(
         key: NotificationKey,
@@ -334,9 +373,10 @@ internal object AndroidGattBroker {
         property: PlatformBleInputProperty?,
     ) = synchronized(lock) {
         notificationClaims.restore(key, client, property)
+        notificationClaims.isClaimed(key)
     }
 
-    private fun gatt(deviceId: String): BluetoothGatt? = synchronized(lock) {
+    fun sharedGatt(deviceId: String): BluetoothGatt? = synchronized(lock) {
         knownGatts[deviceId]
     }
 
@@ -384,6 +424,14 @@ internal object AndroidGattBroker {
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            val deviceId = gatt.device.address
+
+            if (newState == BluetoothGatt.STATE_DISCONNECTED) {
+                val disconnectRequested = pendingDisconnects.finish(deviceId, gatt)
+                completeDisconnection(gatt, status, disconnectRequested)
+                return
+            }
+
             val gattStatus = if (status == BluetoothGatt.GATT_SUCCESS) {
                 PlatformGattStatus.SUCCESS
             } else {
@@ -392,16 +440,8 @@ internal object AndroidGattBroker {
             val state = when (newState) {
                 BluetoothGatt.STATE_CONNECTED -> PlatformConnectionState.CONNECTED
                 BluetoothGatt.STATE_CONNECTING -> PlatformConnectionState.CONNECTING
-                BluetoothGatt.STATE_DISCONNECTED -> PlatformConnectionState.DISCONNECTED
                 BluetoothGatt.STATE_DISCONNECTING -> PlatformConnectionState.DISCONNECTING
                 else -> PlatformConnectionState.UNKNOWN
-            }
-            val deviceId = gatt.device.address
-
-            if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                val disconnectRequested = pendingDisconnects.finish(deviceId, gatt)
-                completeDisconnection(gatt, status, disconnectRequested)
-                return
             }
 
             val clients = synchronized(lock) {
@@ -415,7 +455,8 @@ internal object AndroidGattBroker {
             clients.forEach { it.emitConnectionState(deviceId, state, gattStatus, status) }
         }
 
-        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+        // Queue delivery and invalidation in callback order, even across binder threads.
+        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = synchronized(lock) {
             if (!isCurrentGatt(gatt)) return
             // Snapshot the service tree before starting the next queued discovery. Some
             // Android stacks clear BluetoothGatt.services when discoverServices() is
@@ -433,23 +474,23 @@ internal object AndroidGattBroker {
             } else {
                 emptyList()
             }
-            operationQueue
-                .complete(gatt.device.address, GattOperationKind.DISCOVER_SERVICES)
-                ?.client
-                ?.emitServices(gatt.device.address, services)
+            val operation = complete(gatt, GattOperationKind.DISCOVER_SERVICES, status) ?: return
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                operation.client?.emitServices(gatt.device.address, services)
+            }
+            operation.deliver(status, null)
         }
 
-        override fun onServiceChanged(gatt: BluetoothGatt) {
+        override fun onServiceChanged(gatt: BluetoothGatt) = synchronized(lock) {
             if (!isCurrentGatt(gatt)) return
             clients(gatt.device.address).forEach {
                 it.emitGattServicesChanged(gatt.device.address)
             }
+            operationQueue.invalidateDiscoveries(gatt.device.address)
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-            if (!isCurrentGatt(gatt)) return
-            operationQueue
-                .complete(gatt.device.address, GattOperationKind.REQUEST_MTU)
+            complete(gatt, GattOperationKind.REQUEST_MTU, status)
                 ?.client
                 ?.emitMtuChanged(gatt.device.address, mtu, status)
         }
@@ -474,10 +515,7 @@ internal object AndroidGattBroker {
             } else {
                 null
             }
-            operationQueue.complete(
-                gatt.device.address,
-                GattOperationKind.READ_CHARACTERISTIC,
-            )?.deliver(status, completedValue)
+            complete(gatt, GattOperationKind.READ_CHARACTERISTIC, status)?.deliver(status, completedValue)
         }
 
         override fun onCharacteristicChanged(
@@ -500,12 +538,8 @@ internal object AndroidGattBroker {
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
-            val deviceId = gatt?.device?.address ?: return
-            if (!isCurrentGatt(gatt)) return
-            operationQueue.complete(
-                deviceId,
-                GattOperationKind.WRITE_CHARACTERISTIC,
-            )?.deliver(status, null)
+            if (gatt == null) return
+            complete(gatt, GattOperationKind.WRITE_CHARACTERISTIC, status)?.deliver(status, null)
         }
 
         override fun onDescriptorWrite(
@@ -513,11 +547,7 @@ internal object AndroidGattBroker {
             descriptor: android.bluetooth.BluetoothGattDescriptor,
             status: Int,
         ) {
-            if (!isCurrentGatt(gatt)) return
-            operationQueue.complete(
-                gatt.device.address,
-                GattOperationKind.WRITE_DESCRIPTOR,
-            )?.deliver(status, null)
+            complete(gatt, GattOperationKind.WRITE_DESCRIPTOR, status)?.deliver(status, null)
         }
     }
 }
@@ -525,6 +555,8 @@ internal object AndroidGattBroker {
 internal class GattOperationQueue<Resource>(
     private val resourceProvider: (String) -> Resource?,
     private val dispatch: ((() -> Unit) -> Unit) = ::dispatchOnMain,
+    private val onStarted: (GattOperation<Resource>, Resource) -> Unit = { _, _ -> },
+    private val onFinished: (GattOperation<Resource>) -> Unit = {},
 ) {
     private val queues = mutableMapOf<String, ArrayDeque<GattOperation<Resource>>>()
     private val active = mutableMapOf<String, GattOperation<Resource>>()
@@ -537,13 +569,48 @@ internal class GattOperationQueue<Resource>(
         startNext(operation.deviceId)
     }
 
-    fun complete(deviceId: String, kind: GattOperationKind): GattOperation<Resource>? {
+    fun isActive(operation: GattOperation<Resource>): Boolean = synchronized(lock) {
+        active[operation.deviceId] === operation
+    }
+
+    fun detach(deviceId: String, client: AndroidGattClient) {
+        val detached = retire(deviceId) { it.client === client }
+        if (client.isGattClientAttached) detached.forEach { dispatch(it.onDisconnected) }
+    }
+
+    fun invalidateDiscoveries(deviceId: String) {
+        retire(deviceId) { it.kind == GattOperationKind.DISCOVER_SERVICES }.forEach {
+            if (it.client?.isGattClientAttached != false) {
+                dispatch { it.onComplete(BluetoothGatt.GATT_FAILURE, null) }
+            }
+        }
+    }
+
+    private fun retire(
+        deviceId: String,
+        matches: (GattOperation<Resource>) -> Boolean,
+    ): List<GattOperation<Resource>> = synchronized(lock) {
+        val queue = queues[deviceId]
+        val removed = queue.orEmpty().filter(matches).toMutableList()
+        queue?.removeAll(matches)
+        if (queue?.isEmpty() == true) queues.remove(deviceId)
+        // Keep an in-flight operation as a barrier until its callback or timeout.
+        active[deviceId]?.takeIf { !it.detached && matches(it) }?.let {
+            it.detached = true
+            removed.add(it)
+        }
+        removed
+    }
+
+    fun complete(deviceId: String, kind: GattOperationKind, status: Int = 0): GattOperation<Resource>? {
         val completed = synchronized(lock) {
             val operation = active[deviceId]
             if (operation?.kind != kind) return null
             active.remove(deviceId)
             operation
         }
+        onFinished(completed)
+        if (status != 0 && !completed.detached) completed.rollback()
         startNext(deviceId)
         return completed
     }
@@ -551,7 +618,10 @@ internal class GattOperationQueue<Resource>(
     fun failPending(deviceId: String) {
         val operations = synchronized(lock) {
             buildList {
-                active.remove(deviceId)?.let(::add)
+                active.remove(deviceId)?.let {
+                    onFinished(it)
+                    add(it)
+                }
                 queues.remove(deviceId)?.let(::addAll)
             }
         }
@@ -585,8 +655,10 @@ internal class GattOperationQueue<Resource>(
             Log.e("AndroidGattBroker", "Failed to start ${operation.kind}", error)
             false
         }
-        if (!started) {
-            complete(deviceId, operation.kind)
+        if (started) {
+            if (isActive(operation)) onStarted(operation, resource)
+        } else {
+            complete(deviceId, operation.kind, BluetoothGatt.GATT_FAILURE)
             if (operation.canDeliver()) dispatch(operation.onStartFailed)
         }
     }

@@ -145,7 +145,6 @@ abstract class QuickBlueApi {
   // Async so the reply can be deferred until the peripheral acknowledges a
   // write-with-response (via didWriteValueFor). Writes-without-response have no
   // acknowledgement and complete as soon as they are handed to CoreBluetooth.
-  // A full native send buffer is rejected before handoff.
   @async
   void writeValue(
     String deviceId,
@@ -302,6 +301,7 @@ abstract class QuickBlueFlutterApi {
   void onGattServicesChanged(PlatformGattServiceChange serviceChange);
   void onServiceDiscovered(PlatformServiceDiscovered serviceDiscovered);
   void onServiceDiscoveryComplete(String deviceId);
+  void onServiceDiscoveryFailed(String deviceId, String message);
   void onCharacteristicValueChanged(
     PlatformCharacteristicValueChanged valueChanged,
   );

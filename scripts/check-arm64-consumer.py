@@ -45,7 +45,7 @@ def main():
     probe = build / 'native_libraries.dart'
     probe.write_text("import 'dart:ffi';\nvoid main() {\n"
                      "  final libc = DynamicLibrary.open('libc.so.6');\n"
-                     "  for (final symbol in ['socket', 'connect', 'close', 'fcntl', '__errno_location']) {\n"
+                     "  for (final symbol in ['socket', 'connect', 'poll', 'close', 'fcntl', '__errno_location']) {\n"
                      "    libc.lookup<Void>(symbol);\n  }\n"
                      "  final bluetooth = DynamicLibrary.open('libbluetooth.so.3');\n"
                      "  bluetooth.lookup<Void>('str2ba');\n"

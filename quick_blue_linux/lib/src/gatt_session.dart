@@ -6,6 +6,7 @@ import 'package:collection/collection.dart';
 import 'package:logging/logging.dart';
 import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart';
 
+import 'background_operation.dart';
 import 'device_property.dart';
 import 'uuid_rules.dart';
 
@@ -65,8 +66,8 @@ class LinuxGattSession {
 
   final Map<String, bool> _servicesResolvedStates = <String, bool>{};
   final Map<String, String> _gattFingerprints = <String, String>{};
-  final Map<String, _ResolvedCharacteristic> _resolvedCharacteristics =
-      <String, _ResolvedCharacteristic>{};
+  final _resolvedCharacteristics =
+      <String, Map<(String, String), _ResolvedCharacteristic>>{};
 
   void watchDevice(BlueZDevice device) {
     _servicesResolvedStates[device.address] = device.servicesResolved;
@@ -265,7 +266,7 @@ class LinuxGattSession {
           );
         }
         if (changed.contains('Notifying') && !targetCharacteristic.notifying) {
-          _observeBackgroundOperation(
+          _logger.observe(
             _removeNotificationSubscription(device.address, key),
             'Unable to remove notification subscription for $deviceId',
           );
@@ -314,14 +315,13 @@ class LinuxGattSession {
       characteristicId: characteristic,
       action: targetCharacteristic.readValue,
     );
-    final value = _emitCharacteristicValue(
+    return _emitCharacteristicValue(
       device.address,
       resolved.serviceId,
       resolved.characteristicId,
       targetCharacteristic,
       overrideValue: data,
     );
-    return value;
   }
 
   Future<void> writeValue(
@@ -419,15 +419,14 @@ class LinuxGattSession {
 
   Future<void> _waitForServicesResolved(
     BlueZDevice device, {
-    Duration timeout = const Duration(seconds: 15),
-    Completer<void>? cancellation,
+    required Completer<void> cancellation,
   }) async {
     return waitForDeviceProperty(
       device,
       propertyName: 'ServicesResolved',
       isReady: () => device.servicesResolved,
-      timeout: timeout,
-      cancelled: (cancellation ?? _cancellation(device.address)).future,
+      timeout: const Duration(seconds: 15),
+      cancelled: cancellation.future,
     );
   }
 
@@ -445,8 +444,8 @@ class LinuxGattSession {
 
     final canonicalService = canonicalizeUuid(serviceId);
     final canonicalCharacteristic = canonicalizeUuid(characteristicId);
-    final key = '$deviceId|$canonicalService|$canonicalCharacteristic';
-    final cached = _resolvedCharacteristics[key];
+    final key = (canonicalService, canonicalCharacteristic);
+    final cached = _resolvedCharacteristics[deviceId]?[key];
     if (cached != null) {
       return cached;
     }
@@ -487,7 +486,7 @@ class LinuxGattSession {
       characteristicId: formatUuid(characteristic.uuid),
       characteristic: characteristic,
     );
-    _resolvedCharacteristics[key] = resolved;
+    (_resolvedCharacteristics[deviceId] ??= {})[key] = resolved;
     return resolved;
   }
 
@@ -510,9 +509,7 @@ class LinuxGattSession {
   }
 
   void clearResolvedCharacteristics(String deviceId) {
-    _resolvedCharacteristics.removeWhere(
-      (key, _) => key.startsWith('$deviceId|'),
-    );
+    _resolvedCharacteristics.remove(deviceId);
   }
 
   Future<void> clearNotificationSubscriptions(String deviceId) async {
@@ -520,7 +517,9 @@ class LinuxGattSession {
     if (subscriptions == null) {
       return;
     }
-    await _cancelSubscriptions(subscriptions.values);
+    for (final subscription in subscriptions.values) {
+      await subscription.cancel();
+    }
   }
 
   Future<void> stopNotificationsForClient(String deviceId) async {
@@ -593,33 +592,7 @@ class LinuxGattSession {
     String key,
   ) async {
     final subscription = subscriptions.remove(key);
-    await _cancelSubscription(subscription);
-  }
-
-  Future<void> _cancelSubscriptions<T>(
-    Iterable<StreamSubscription<T>> subscriptions,
-  ) async {
-    for (final subscription in subscriptions) {
-      await subscription.cancel();
-    }
-  }
-
-  Future<void> _cancelSubscription<T>(
-    StreamSubscription<T>? subscription,
-  ) async {
     await subscription?.cancel();
-  }
-
-  void _observeBackgroundOperation(
-    Future<void> operation,
-    String failureMessage,
-  ) {
-    operation.then<void>(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        _logger.warning(failureMessage, error, stackTrace);
-      },
-    );
   }
 
   String _characteristicKey(String serviceId, String characteristicId) {

@@ -79,7 +79,7 @@ void main() {
     await runCli(['--help'], output: (_) {}, createRuntime: forbidden);
     for (final args in [
       <String>[],
-      ['--write-hex', 'zz'],
+      [...flowArgs.take(10), '--write-hex', 'zz'],
       [...flowArgs, '--pair'],
       ['--adapter', adapterId, '--service', 'invalid'],
       ['--adapter', adapterId, '--service', serviceId, '--read'],
@@ -145,11 +145,7 @@ void main() {
         );
         expect(
           fake.calls.where((c) => c.startsWith('read ')).length,
-          stage == 'read'
-              ? 1
-              : stage == 'notify'
-              ? 1
-              : 0,
+          stage == 'pair' ? 0 : 1,
         );
         expect(fake.calls.sublist(fake.calls.length - 2), [
           'disconnect $deviceId',

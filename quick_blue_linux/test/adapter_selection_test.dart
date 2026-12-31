@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:bluez/bluez.dart';
+import 'package:dbus/dbus.dart';
 import 'package:quick_blue_linux/quick_blue_linux.dart';
 import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart';
 import 'package:test/test.dart';
@@ -206,6 +207,10 @@ class Device implements BlueZDevice {
   final BlueZAdapter adapter;
   @override
   String get address => remoteAddress ?? adapter.address;
+  @override
+  DBusObjectPath get path => DBusObjectPath(
+    '/org/bluez/${adapter.address.replaceAll(':', '_')}/dev_${address.replaceAll(':', '_')}',
+  );
   @override
   bool connected = true;
   @override
