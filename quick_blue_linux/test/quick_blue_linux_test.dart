@@ -135,7 +135,7 @@ void main() {
     final client = _FakeBlueZClient(devices: <BlueZDevice>[device]);
     final platform = QuickBlueLinux.withClient(
       client,
-      connectionLease: _FakeConnectionLease(),
+      connectionLease: adapter_fake.Lease(),
     );
     client.connection.complete();
     addTearDown(device.dispose);
@@ -148,19 +148,6 @@ void main() {
 
     expect(await change, BluetoothGattServiceChange(deviceId: device.address));
   });
-}
-
-class _FakeConnectionLease implements QuickBlueLinuxConnectionLease {
-  @override
-  Future<void> attach(String deviceId) async {}
-
-  @override
-  Future<void> detach(
-    String deviceId,
-    Future<void> Function() onLastClient,
-  ) async {
-    await onLastClient();
-  }
 }
 
 class _FakeBlueZClient implements BlueZClient {

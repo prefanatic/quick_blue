@@ -26,8 +26,9 @@ qb.makeDevice = function(id) {
   c.readValue=()=>{qb.reads++; if(qb.mode==='reject') return Promise.reject(new DOMException('Read denied','SecurityError'));
     if(qb.mode==='pending') return new Promise((resolve,reject)=>{qb.resolve=resolve;qb.reject=reject});
     return Promise.resolve(c.value);};
-  c.writeValueWithResponse=(bytes)=>{qb.writes.push(Array.from(new Uint8Array(bytes)));return Promise.resolve();};
-  c.writeValueWithoutResponse=c.writeValueWithResponse;
+  const write = mode => bytes => {qb.writes.push([mode,...new Uint8Array(bytes)]);return Promise.resolve();};
+  c.writeValueWithResponse=write('withResponse');
+  c.writeValueWithoutResponse=write('withoutResponse');
   c.startNotifications=()=>{qb.starts++;
     if(qb.mode==='notifyReject')return Promise.reject(new DOMException('Notify denied','SecurityError'));
     if(qb.mode==='notifyPending')return new Promise(resolve=>{qb.notifyResolve=()=>resolve(c)});
@@ -51,15 +52,30 @@ Object.defineProperty(navigator,'bluetooth',{configurable:true,value:{
 ''';
 
 void main() {
-  test('disconnect terminates notification owners before reconnect', () async {
+  late QuickBlueWeb platform;
+  setUp(() {
     script(simulator);
-    final backend = QuickBlueWeb(
+    platform = QuickBlueWeb(
       operationTimeout: const Duration(milliseconds: 150),
     );
-    QuickBluePlatform.instance = backend;
-    final device = await backend.requestDevice(serviceUuids: ['180f']);
+    QuickBluePlatform.instance = platform;
+  });
+  Future<BluetoothDevice> ready() async {
+    final device = await platform.requestDevice(serviceUuids: ['180f']);
     await device.connect();
     await device.discoverGatt();
+    return device;
+  }
+
+  Future<void> dispatchNotification() async {
+    script(
+      "qb.devices[0].c.dispatchEvent(new Event('characteristicvaluechanged'))",
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+
+  test('disconnect terminates notification owners before reconnect', () async {
+    final device = await ready();
     final done = Completer<void>();
     final errors = <Object>[];
     final subscription = device
@@ -85,20 +101,22 @@ void main() {
       await device.disconnect();
     }
   });
-  late QuickBlueWeb platform;
-  setUp(() {
-    script(simulator);
-    platform = QuickBlueWeb(
-      operationTimeout: const Duration(milliseconds: 150),
+
+  test('an active notification does not authorize indication', () async {
+    final device = await ready();
+    Future<void> setMode(BleInputProperty mode) =>
+        platform.setNotifiable(device.deviceId, '180f', '2a19', mode);
+    await setMode(BleInputProperty.notification);
+    await expectLater(
+      setMode(BleInputProperty.indication),
+      throwsA(isA<QuickBlueException>()),
     );
-    QuickBluePlatform.instance = platform;
+    await setMode(BleInputProperty.notification);
+    expect(number('qb.starts'), 1);
+    await setMode(BleInputProperty.disabled);
+    expect(number('qb.stops'), 1);
+    await device.disconnect();
   });
-  Future<BluetoothDevice> ready() async {
-    final device = await platform.requestDevice(serviceUuids: ['180f']);
-    await device.connect();
-    await device.discoverGatt();
-    return device;
-  }
 
   test('notification wrapper preserves the bound submission guard', () async {
     final device = await ready();
@@ -134,8 +152,15 @@ void main() {
       );
       await expectLater(
         platform.requestDevice(),
-        throwsA(isA<QuickBlueException>()),
+        throwsA(
+          isA<QuickBlueException>().having(
+            (error) => error.code,
+            'code',
+            QuickBlueErrorCode.deviceBusy,
+          ),
+        ),
       );
+      expect(number('qb.selected'), 1);
       script('qb.chooserResolve()');
       await Future<void>.delayed(const Duration(milliseconds: 10));
       await expectLater(
@@ -170,42 +195,42 @@ void main() {
   );
 
   for (final mode in ['notifyReject', 'notifyPending']) {
-    test('$mode settles and removes notification listeners before retry', () async {
-      final device = await ready();
-      script("qb.mode='$mode'");
-      final done = Completer<void>();
-      final errors = <Object>[];
-      final values = <Uint8List>[];
-      final sub = device
-          .characteristic('180f', '2a19')
-          .notifications()
-          .listen(values.add, onError: errors.add, onDone: done.complete);
-      await done.future.timeout(const Duration(seconds: 1));
-      expect(errors, isNotEmpty);
-      if (mode == 'notifyPending') script('qb.notifyResolve()');
-      script(
-        "qb.mode='ok';qb.devices[0].c.dispatchEvent(new Event('characteristicvaluechanged'))",
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(values, isEmpty);
-      await sub.cancel();
-      await device.connect();
-      await device.discoverGatt();
-      final again = device
-          .characteristic('180f', '2a19')
-          .notifications()
-          .listen(values.add);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      script(
-        "qb.devices[0].c.dispatchEvent(new Event('characteristicvaluechanged'))",
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(values, [
-        [42],
-      ]);
-      await again.cancel();
-      await device.disconnect();
-    });
+    test(
+      '$mode settles and removes notification listeners before retry',
+      () async {
+        final device = await ready();
+        script("qb.mode='$mode'");
+        final done = Completer<void>();
+        final errors = <Object>[];
+        final values = <Uint8List>[];
+        final sub = device
+            .characteristic('180f', '2a19')
+            .notifications()
+            .listen(values.add, onError: errors.add, onDone: done.complete);
+        await done.future.timeout(const Duration(seconds: 1));
+        expect(errors, isNotEmpty);
+        if (mode == 'notifyPending') script('qb.notifyResolve()');
+        script(
+          "qb.mode='ok';qb.devices[0].c.dispatchEvent(new Event('characteristicvaluechanged'))",
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        expect(values, isEmpty);
+        await sub.cancel();
+        await device.connect();
+        await device.discoverGatt();
+        final again = device
+            .characteristic('180f', '2a19')
+            .notifications()
+            .listen(values.add);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await dispatchNotification();
+        expect(values, [
+          [42],
+        ]);
+        await again.cancel();
+        await device.disconnect();
+      },
+    );
   }
 
   test(
@@ -265,8 +290,14 @@ void main() {
         Uint8List.sublistView(Uint8List.fromList([9, 7, 8, 9]), 1, 3),
         BleOutputProperty.withResponse,
       );
-      expect(number('qb.writes[0].length'), 2);
-      expect(number('qb.writes[0][0]'), 7);
+      await c.write(
+        Uint8List.fromList([1, 2]),
+        BleOutputProperty.withoutResponse,
+      );
+      expect(
+        (evaluate('JSON.stringify(qb.writes)'.toJS) as JSString).toDart,
+        '[["withResponse",7,8],["withoutResponse",1,2]]',
+      );
       await device.disconnect();
     },
   );
@@ -303,20 +334,23 @@ void main() {
   test('disconnect pending read, switch device, discard late result', () async {
     final device = await ready();
     script("qb.mode='pending'");
-    final pending = platform.readCharacteristicValue('one', '180f', '2a19');
+    final values = <Uint8List>[];
+    final subscription = platform.characteristicValueStream.listen(
+      (value) => values.add(value.value),
+    );
+    addTearDown(subscription.cancel);
+    final pending = platform.readValue('one', '180f', '2a19');
     final failed = expectLater(pending, throwsA(isA<QuickBlueException>()));
     await device.disconnect();
     await failed;
     script("qb.index=1;qb.mode='ok'");
     final other = await ready();
-    final values = <Uint8List>[];
-    final subscription = platform.characteristicValueStream.listen(
-      (value) => values.add(value.value),
-    );
     script('qb.resolve(qb.devices[0].c.value)');
     await Future<void>.delayed(const Duration(milliseconds: 10));
     expect(values, isEmpty);
-    await subscription.cancel();
+    await platform.readValue(other.deviceId, '180f', '2a19');
+    await pumpEventQueue();
+    expect(values.single, [42]);
     await other.disconnect();
   });
   test('late connect is disconnected before a new session can start', () async {
@@ -347,18 +381,12 @@ void main() {
             .notifications()
             .listen(values.add);
         await Future<void>.delayed(const Duration(milliseconds: 10));
-        script(
-          "qb.devices[0].c.dispatchEvent(new Event('characteristicvaluechanged'))",
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await dispatchNotification();
         expect(values, [
           [42],
         ]);
         await sub.cancel();
-        script(
-          "qb.devices[0].c.dispatchEvent(new Event('characteristicvaluechanged'))",
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await dispatchNotification();
         expect(values.length, 1);
       }
       expect(number('qb.starts'), 3);

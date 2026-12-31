@@ -36,6 +36,19 @@ class LaunchTests(unittest.TestCase):
         self.assertTrue(result.stdout.endswith(b'\0'))
         return result.stdout[:-1].decode().split('\0')
 
+    def test_custom_work_dir_visible_to_scheduled_guest(self):
+        args = self.run_launch()
+        root = Path(self.env['QUICK_BLUE_WINDOWS_WORK_DIR'])
+        for folder in ('oem', 'logs'):
+            self.assertIn(f'{root / folder}:/shared/.dart_tool/dockur_windows/{folder}', args)
+
+    def test_relative_bind_sources_are_absolute(self):
+        path = ".dart_tool/relative-launch-fixture"
+        args = self.run_launch(QUICK_BLUE_WINDOWS_WORK_DIR=path)
+        for i, flag in enumerate(args):
+            if flag == '-v':
+                self.assertTrue(Path(args[i + 1].split(':')[0]).is_absolute(), args[i + 1])
+
     def test_default_ports(self):
         args = self.run_launch()
         self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == '-p'],

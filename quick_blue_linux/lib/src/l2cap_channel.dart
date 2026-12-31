@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:logging/logging.dart';
 import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart';
 
+import 'background_operation.dart';
 import '../generated_bindings.dart';
 import 'l2cap_framing.dart';
 import 'native_libraries.dart';
@@ -28,9 +29,12 @@ class L2capChannel {
        _mtuRefreshPending = true;
 
   static const int _pollIntervalMs = 20;
+  static const int _maxReadsPerTick = 64;
+  // Bound sustained receive work while draining bursts over multiple turns.
+  static const int _maxBatchesPerPoll = 16;
+  static const int _maxStalledAttempts = 8;
 
-  /// Maximum connect() attempts before giving up, including the retries after a
-  /// security-level downgrade or EINTR.
+  /// Maximum connect attempts including retries after EINTR.
   static const int _connectAttemptLimit = 8;
 
   final String deviceId;
@@ -51,8 +55,12 @@ class L2capChannel {
   int? _peerTransmitMtu;
   bool _mtuRefreshPending;
   Timer? _pollTimer;
+  Timer? _receiveContinuation;
   late final StreamController<BleL2CapSocketEvent> _eventController =
       StreamController<BleL2CapSocketEvent>.broadcast();
+  // A broadcast controller does not expose individual listener pauses.
+  final _listeners = <StreamSubscription<BleL2CapSocketEvent>>{};
+
   late final StreamController<Uint8List> _outgoingController =
       StreamController<Uint8List>();
   StreamSubscription<Uint8List>? _outgoingSubscription;
@@ -62,11 +70,11 @@ class L2capChannel {
     _ensureReadBuffer(maxPacketLength);
     try {
       _fd = _createSocket();
-      _configureSecurity(_fd!);
+      _setSecurityLevel(_fd!, BT_SECURITY_LOW);
       _configureChannelOptions(_fd!);
-      _connectSocket(_fd!);
-      _refreshMtu(_fd!);
       _configureNonBlocking(_fd!);
+      await _connectSocket(_fd!);
+      _refreshMtu(_fd!);
     } on Object catch (error, stackTrace) {
       _logger.severe(
         'Failed to establish L2CAP channel for $deviceId',
@@ -101,7 +109,21 @@ class L2capChannel {
 
     return BleL2capSocket(
       sink: _L2capSink(_outgoingController.sink, _close),
-      stream: _eventController.stream,
+      stream: Stream<BleL2CapSocketEvent>.multi((listener) {
+        final subscription = _eventController.stream.listen(
+          listener.addSync,
+          onError: listener.addErrorSync,
+          onDone: listener.closeSync,
+        );
+        _listeners.add(subscription);
+        listener
+          ..onPause = subscription.pause
+          ..onResume = subscription.resume
+          ..onCancel = () {
+            _listeners.remove(subscription);
+            return subscription.cancel();
+          };
+      }, isBroadcast: true),
     );
   }
 
@@ -143,11 +165,7 @@ class L2capChannel {
     return fd;
   }
 
-  void _configureSecurity(int fd) {
-    _setSecurityLevel(fd, BT_SECURITY_LOW);
-  }
-
-  void _connectSocket(int fd) {
+  Future<void> _connectSocket(int fd) async {
     final addrPtr = _allocator<sockaddr_l2>();
     try {
       addrPtr.ref
@@ -175,9 +193,6 @@ class L2capChannel {
         _allocator.free(addrStruct);
       }
 
-      // _configureSecurity() applies BT_SECURITY_LOW, so the retry state starts at
-      // that level; the loop is bounded so a misbehaving stack cannot spin forever.
-      var currentSecurityLevel = BT_SECURITY_LOW;
       var attempts = 0;
       while (true) {
         attempts += 1;
@@ -197,13 +212,13 @@ class L2capChannel {
           break;
         }
         final err = libc.errno;
-        if (err == L2capErrno.eintr) {
-          continue;
+        const inProgress = 115; // Linux EINPROGRESS
+        const alreadyInProgress = 114; // EALREADY after an interrupted call
+        if (err == inProgress || err == alreadyInProgress) {
+          await _awaitConnect(fd);
+          break;
         }
-        if ((err == L2capErrno.eacces || err == L2capErrno.einval) &&
-            currentSecurityLevel != BT_SECURITY_LOW) {
-          currentSecurityLevel = BT_SECURITY_LOW;
-          _setSecurityLevel(fd, currentSecurityLevel);
+        if (err == L2capErrno.eintr) {
           continue;
         }
         if (err == L2capErrno.einval && currentPsm == 0) {
@@ -215,6 +230,38 @@ class L2capChannel {
       }
     } finally {
       _allocator.free(addrPtr);
+    }
+  }
+
+  Future<void> _awaitConnect(int fd) async {
+    const timeout = Duration(seconds: 15);
+    final elapsed = Stopwatch()..start();
+    while (true) {
+      final ready = libc.pollWritable(fd);
+      if (ready > 0) break;
+      if (ready < 0 && -ready != L2capErrno.eintr) {
+        throw OSError('poll(connect)', -ready);
+      }
+      if (elapsed.elapsed >= timeout) {
+        throw TimeoutException('L2CAP connect timed out', timeout);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: _pollIntervalMs));
+    }
+    // Both successful and refused nonblocking connects signal readiness.
+    const solSocket = 1;
+    const soError = 4;
+    final error = _allocator<ffi.Int>();
+    final length = _allocator<ffi.UnsignedInt>();
+    try {
+      length.value = ffi.sizeOf<ffi.Int>();
+      if (libc.getsockopt(fd, solSocket, soError, error.cast(), length) < 0) {
+        throw OSError('getsockopt(SO_ERROR)', libc.errno);
+      }
+      if (error.value != 0) throw OSError('connect', error.value);
+    } finally {
+      _allocator
+        ..free(length)
+        ..free(error);
     }
   }
 
@@ -272,13 +319,10 @@ class L2capChannel {
         return;
       }
 
-      var imtu = optPtr.ref.imtu;
+      final imtu = optPtr.ref.imtu;
       if (imtu <= 0) {
         _mtuRefreshPending = true;
         return;
-      }
-      if (imtu > 0xFFFF) {
-        imtu = 0xFFFF;
       }
       if (imtu > _receiveCapacity) {
         _ensureReadBuffer(imtu);
@@ -287,11 +331,7 @@ class L2capChannel {
       _peerReceiveMtu = imtu;
 
       final rawOmtu = optPtr.ref.omtu;
-      if (rawOmtu > 0) {
-        _peerTransmitMtu = rawOmtu > 0xFFFF ? 0xFFFF : rawOmtu;
-      } else {
-        _peerTransmitMtu = null;
-      }
+      _peerTransmitMtu = rawOmtu > 0 ? rawOmtu : null;
       _mtuRefreshPending = false;
     } on Object catch (error, stackTrace) {
       _logger.fine(
@@ -307,7 +347,8 @@ class L2capChannel {
     }
   }
 
-  void _pollReadable(Timer timer) {
+  void _pollReadable(Timer timer, [int batchesLeft = _maxBatchesPerPoll]) {
+    if (_receiveContinuation != null) return;
     if (_closed || _fd == null) {
       timer.cancel();
       return;
@@ -316,17 +357,14 @@ class L2capChannel {
     if (_mtuRefreshPending) {
       _refreshMtu(fd);
     }
-    final bufferPtr = _readBuffer?.cast<ffi.Void>();
-    if (bufferPtr == null) {
-      timer.cancel();
-      _close();
-      return;
-    }
-
+    var interruptions = 0;
     receiveLoop:
-    while (!_closed) {
+    for (var i = 0; i < _maxReadsPerTick && !_closed; i++) {
+      // A successful MTU refresh below can replace the previous allocation.
+      final bufferPtr = _readBuffer!.cast<ffi.Void>();
       final received = libc.recv(fd, bufferPtr, _receiveCapacity, MSG_DONTWAIT);
       if (received > 0) {
+        interruptions = 0;
         final data = Uint8List(received);
         data.setAll(0, _readBuffer!.asTypedList(received));
         _eventController.add(
@@ -339,6 +377,18 @@ class L2capChannel {
         }
         if (_mtuRefreshPending && received == _receiveCapacity) {
           _refreshMtu(fd);
+        }
+        // Only productive reads can request another turn. Interrupted
+        // reads, EAGAIN and exhausted budgets wait for the periodic poll.
+        if (i + 1 == _maxReadsPerTick && batchesLeft > 1 && !_closed) {
+          _receiveContinuation = Timer(Duration.zero, () {
+            _receiveContinuation = null;
+            // Observe pauses after this batch has reached its listeners.
+            // Keep periodic polling for EOF, errors and active peers.
+            if (_listeners.isNotEmpty && !_listeners.any((s) => s.isPaused)) {
+              _pollReadable(timer, batchesLeft - 1);
+            }
+          });
         }
         continue receiveLoop;
       }
@@ -353,7 +403,9 @@ class L2capChannel {
         case L2capRecvOutcome.again:
           break receiveLoop;
         case L2capRecvOutcome.retrySameChunk:
-          continue receiveLoop;
+          if (++interruptions < _maxStalledAttempts) continue receiveLoop;
+          _close(errorMessage: 'recv errno $err after $interruptions attempts');
+          return;
         case L2capRecvOutcome.fatal:
           timer.cancel();
           _close(errorMessage: 'recv errno $err');
@@ -369,7 +421,7 @@ class L2capChannel {
     _pendingWrites.add(_PendingFrame(Uint8List.fromList(data)));
     if (!_isWriting) {
       _isWriting = true;
-      _observeBackgroundOperation(
+      _logger.observe(
         _drainWriteQueue(),
         'Unexpected write queue failure for $deviceId',
       );
@@ -381,6 +433,7 @@ class L2capChannel {
       while (_pendingWrites.isNotEmpty && !_closed) {
         final frame = _pendingWrites.first;
         final completed = _sendFrame(frame);
+        if (_closed) return;
         if (completed) {
           _pendingWrites.removeFirst();
         } else {
@@ -426,16 +479,25 @@ class L2capChannel {
           final written = libc.send(_fd!, chunkPtr, chunkLength, 0);
           if (written > 0) {
             offset += written;
+            frame.stalls = 0;
             break;
           }
           if (written == 0) {
+            if (++frame.stalls >= _maxStalledAttempts) {
+              _close(
+                errorMessage:
+                    'send made no progress after ${frame.stalls} attempts',
+              );
+              return false;
+            }
             frame.offset = offset;
             return false;
           }
           final err = libc.errno;
           switch (classifySendErrno(err)) {
             case L2capSendOutcome.retrySameChunk:
-              continue;
+              if (++frame.stalls < _maxStalledAttempts) continue;
+              throw OSError('send', err);
             case L2capSendOutcome.retryLater:
               frame.offset = offset;
               return false;
@@ -443,7 +505,7 @@ class L2capChannel {
               _close(errorMessage: 'send errno $err');
               return true;
             case L2capSendOutcome.firstChunkRetry:
-              if (offset == 0) {
+              if (offset == 0 && ++frame.stalls < _maxStalledAttempts) {
                 _logger.fine(
                   'send returned EINVAL on first chunk for $deviceId, retrying',
                 );
@@ -456,7 +518,6 @@ class L2capChannel {
         }
       }
 
-      frame.offset = offset;
       return true;
     } finally {
       _allocator.free(ptr);
@@ -469,9 +530,11 @@ class L2capChannel {
     }
     _closed = true;
     _pollTimer?.cancel();
+    _receiveContinuation?.cancel();
+    _receiveContinuation = null;
     final outgoingSubscription = _outgoingSubscription;
     if (outgoingSubscription != null) {
-      _observeBackgroundOperation(
+      _logger.observe(
         outgoingSubscription.cancel(),
         'Unable to cancel outgoing L2CAP subscription for $deviceId',
       );
@@ -479,7 +542,7 @@ class L2capChannel {
     _cleanup();
     _pendingWrites.clear();
     if (!_outgoingController.isClosed) {
-      _observeBackgroundOperation(
+      _logger.observe(
         _outgoingController.close(),
         'Unable to close outgoing L2CAP stream for $deviceId',
       );
@@ -490,26 +553,14 @@ class L2capChannel {
       );
     }
     _eventController.add(BleL2CapSocketEventClosed(deviceId: deviceId));
-    _observeBackgroundOperation(
+    _logger.observe(
       _eventController.close(),
       'Unable to close L2CAP event stream for $deviceId',
     );
   }
 
-  void _observeBackgroundOperation(
-    Future<void> operation,
-    String failureMessage,
-  ) {
-    operation.then<void>(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        _logger.warning(failureMessage, error, stackTrace);
-      },
-    );
-  }
-
   void _cleanup() {
-    if (_fd != null && _fd! >= 0) {
+    if (_fd != null) {
       libc.close(_fd!);
       _fd = null;
     }
@@ -535,10 +586,11 @@ class L2capChannel {
     if (_readBuffer != null && capacity <= _receiveCapacity) {
       return;
     }
+    final replacement = _allocator<ffi.Uint8>(capacity);
     if (_readBuffer != null) {
       _allocator.free(_readBuffer!);
     }
-    _readBuffer = _allocator<ffi.Uint8>(capacity);
+    _readBuffer = replacement;
     _receiveCapacity = capacity;
   }
 }
@@ -548,6 +600,7 @@ class _PendingFrame {
 
   final Uint8List data;
   int offset = 0;
+  int stalls = 0;
 }
 
 class _L2capSink implements EventSink<Uint8List> {

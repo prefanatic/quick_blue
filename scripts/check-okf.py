@@ -136,7 +136,8 @@ def check(bundle):
                     source_id = source.get("id")
                     require(isinstance(source_id, str) and source_id not in ids, path,
                             "source IDs must be unique strings")
-                    ids.add(source_id)
+                    if isinstance(source_id, str):
+                        ids.add(source_id)
             for label in set(re.findall(r"\[\^([^\]]+)\]", body)):
                 require(label in ids, path, f"footnote has no source ID: {label}")
                 require(bool(re.search(r"^\[\^" + re.escape(label) + r"\]:", body, re.M)),

@@ -4,6 +4,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:quick_blue/quick_blue.dart';
 import 'package:quick_blue_example/src/ble_explorer_controller.dart';
 
+import 'support/ble_test_support.dart';
+
 const _scanSeconds = int.fromEnvironment(
   'QUICK_BLUE_SWITCH_SCAN_SECONDS',
   defaultValue: 15,
@@ -46,7 +48,9 @@ void main() {
       return;
     }
 
-    final bluetoothAvailable = await _waitForBluetoothAvailable();
+    final bluetoothAvailable = await waitForBluetooth(
+      _bluetoothReadyTimeoutSeconds,
+    );
     if (!bluetoothAvailable) {
       markTestSkipped(
         'Bluetooth is not powered on, unavailable, or permission was denied.',
@@ -59,9 +63,10 @@ void main() {
     final second = targets.second;
 
     final controller = BleExplorerController(
-      connectTimeout: _seconds(_connectTimeoutSeconds, 8),
+      connectTimeout: seconds(_connectTimeoutSeconds, 8),
     );
     addTearDown(controller.dispose);
+    addTearDown(controller.shutdown);
     await controller.initialBluetoothCheck;
     controller.devices[first.deviceId] = first;
     controller.devices[second.deviceId] = second;
@@ -82,58 +87,45 @@ void main() {
     });
 
     await Future<void>.delayed(
-      Duration(milliseconds: _positive(_switchDelayMilliseconds, 600)),
+      Duration(milliseconds: positive(_switchDelayMilliseconds, 600)),
     );
+    expect(
+      controller.connecting,
+      isTrue,
+      reason:
+          'First connection settled before the switch. Reduce QUICK_BLUE_SWITCH_DELAY_MILLISECONDS.',
+    );
+    expect(controller.connected, isFalse);
     await controller.selectDevice(second.deviceId);
     await controller.connectSelected().timeout(
-      _seconds(_secondConnectTimeoutSeconds, 12),
+      seconds(_secondConnectTimeoutSeconds, 12),
     );
 
     expect(controller.selectedDeviceId, second.deviceId);
     expect(controller.connecting, isFalse);
     expect(controller.connectionState, BlueConnectionState.connected);
 
-    await _bestEffortDisconnect(QuickBlue.device(second.deviceId));
+    await bestEffortDisconnect(QuickBlue.device(second.deviceId));
     await firstConnect;
   }, timeout: const Timeout(Duration(minutes: 2)));
 }
 
-Future<bool> _waitForBluetoothAvailable() async {
-  final deadline = DateTime.now().add(
-    _seconds(_bluetoothReadyTimeoutSeconds, 8),
+Future<SwitchTargets> _scanForSwitchTargets() async {
+  SwitchTargets? targets;
+  final matcher = SwitchTargetMatcher(
+    RegExp(_firstNamePattern, caseSensitive: false),
+    RegExp(_secondNamePattern, caseSensitive: false),
   );
-
-  do {
-    if (await QuickBlue.isBluetoothAvailable()) {
-      return true;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-  } while (DateTime.now().isBefore(deadline));
-
-  return false;
-}
-
-Future<_SwitchTargets> _scanForSwitchTargets() async {
-  BlueScanResult? first;
-  BlueScanResult? second;
-  final firstPattern = RegExp(_firstNamePattern, caseSensitive: false);
-  final secondPattern = RegExp(_secondNamePattern, caseSensitive: false);
   final seen = <String, BlueScanResult>{};
   final errors = <Object>[];
 
   final subscription = QuickBlue.scanResults().listen((result) {
     seen[result.deviceId] = result;
-    if (firstPattern.hasMatch(result.name)) {
-      first ??= result;
-    }
-    if (secondPattern.hasMatch(result.name)) {
-      second ??= result;
-    }
+    targets ??= matcher.add(result);
   }, onError: errors.add);
 
-  final deadline = DateTime.now().add(_seconds(_scanSeconds, 15));
-  while (DateTime.now().isBefore(deadline) &&
-      (first == null || second == null)) {
+  final deadline = DateTime.now().add(seconds(_scanSeconds, 15));
+  while (targets == null && DateTime.now().isBefore(deadline)) {
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
   await subscription.cancel();
@@ -141,43 +133,16 @@ Future<_SwitchTargets> _scanForSwitchTargets() async {
   if (errors.isNotEmpty) {
     throw StateError('BLE scan failed: ${errors.first}');
   }
-  if (first == null || second == null) {
-    final advertised = seen.values.map(_describeScanResult).join('\n');
+  final pair = targets;
+  if (pair == null) {
+    final advertised = seen.values.map(describeScanResult).join('\n');
     fail(
-      'Could not find both BLE switch targets.\n'
+      'Could not find two distinct BLE switch targets.\n'
       'First pattern: $_firstNamePattern\n'
       'Second pattern: $_secondNamePattern\n'
       'Seen advertisements:\n$advertised',
     );
   }
 
-  return _SwitchTargets(first: first!, second: second!);
-}
-
-Future<void> _bestEffortDisconnect(BluetoothDevice device) async {
-  try {
-    await device.disconnect().timeout(const Duration(seconds: 5));
-  } catch (_) {
-    // The target may already have dropped or may never have connected.
-  }
-}
-
-Duration _seconds(int value, int fallback) {
-  return Duration(seconds: _positive(value, fallback));
-}
-
-int _positive(int value, int fallback) {
-  return value > 0 ? value : fallback;
-}
-
-String _describeScanResult(BlueScanResult result) {
-  final name = result.name.trim().isEmpty ? '<unnamed>' : result.name.trim();
-  return '$name (${result.deviceId}, RSSI ${result.rssi})';
-}
-
-class _SwitchTargets {
-  const _SwitchTargets({required this.first, required this.second});
-
-  final BlueScanResult first;
-  final BlueScanResult second;
+  return pair;
 }

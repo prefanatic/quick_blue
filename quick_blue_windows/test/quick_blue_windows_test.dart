@@ -62,6 +62,38 @@ void main() {
     messages.QuickBlueFlutterApi.setUp(null);
   });
 
+  Future<QuickBlueWindows> initializedPlatform() async {
+    const channel = BasicMessageChannel<Object?>(
+      isBluetoothAvailableChannelName,
+      messages.QuickBlueApi.pigeonChannelCodec,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockDecodedMessageHandler<Object?>(
+          channel,
+          (_) async => <Object?>[true],
+        );
+    final platform = QuickBlueWindows();
+    await platform.isBluetoothAvailable();
+    return platform;
+  }
+
+  List<Object?> Function() captureHostCall(
+    String name, [
+    List<Object?> reply = const [],
+  ]) {
+    final channel = BasicMessageChannel<Object?>(
+      name,
+      messages.QuickBlueApi.pigeonChannelCodec,
+    );
+    late List<Object?> sentMessage;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockDecodedMessageHandler<Object?>(channel, (message) async {
+          sentMessage = message as List<Object?>;
+          return reply;
+        });
+    return () => sentMessage;
+  }
+
   test('registers as platform implementation', () {
     final previous = QuickBluePlatform.instance;
     try {
@@ -88,6 +120,58 @@ void main() {
     );
   });
 
+  test('notification during a read cannot replace its reply', () async {
+    final platform = QuickBlueWindows();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockDecodedMessageHandler<Object?>(
+          const BasicMessageChannel<Object?>(
+            readValueChannelName,
+            messages.QuickBlueApi.pigeonChannelCodec,
+          ),
+          (_) async {
+            await _sendFlutterApiMessage(
+              'onCharacteristicValueChanged',
+              messages.PlatformCharacteristicValueChanged(
+                deviceId: 'A',
+                serviceUuid: '180f',
+                characteristicId: '2a19',
+                value: Uint8List.fromList([1]),
+              ),
+            );
+            return <Object?>[
+              Uint8List.fromList([2]),
+            ];
+          },
+        );
+    expect(await platform.device('A').characteristic('180f', '2a19').read(), [
+      2,
+    ]);
+  });
+
+  test('out-of-range company IDs never alias real companies', () async {
+    final calls = <Object?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockDecodedMessageHandler<Object?>(
+          const BasicMessageChannel<Object?>(
+            startScanChannelName,
+            messages.QuickBlueApi.pigeonChannelCodec,
+          ),
+          (message) async {
+            calls.add(message);
+            return <Object?>[null];
+          },
+        );
+    for (final id in [-1, 65536]) {
+      await expectLater(
+        QuickBlueWindows().startScan(
+          scanFilter: ScanFilter(manufacturerData: {id: Uint8List(0)}),
+        ),
+        throwsRangeError,
+      );
+    }
+    expect(calls, isEmpty);
+  });
+
   test('forwards core host API calls', () async {
     final sentMessages = <String, Object?>{};
     for (final name in const [
@@ -110,6 +194,9 @@ void main() {
               sentMessages[name] = message;
               if (name == isBluetoothAvailableChannelName) {
                 return <Object?>[true];
+              }
+              if (name == readValueChannelName) {
+                return <Object?>[Uint8List(0)];
               }
               if (name == connectedDeviceIdsChannelName) {
                 return <Object?>[
@@ -139,12 +226,12 @@ void main() {
     );
     await platform.readValue('device-a', 'service-a', 'characteristic-a');
 
-    expect(sentMessages[isBluetoothAvailableChannelName], isNull);
+    expect(sentMessages, containsPair(isBluetoothAvailableChannelName, null));
     expect(sentMessages[connectedDeviceIdsChannelName], <Object?>[
       <String>['180d'],
     ]);
     expect(connectedDevices.map((device) => device.id), <String>['device-a']);
-    expect(sentMessages[stopScanChannelName], isNull);
+    expect(sentMessages, containsPair(stopScanChannelName, null));
     expect(sentMessages[connectChannelName], <Object?>['device-a']);
     expect(sentMessages[disconnectChannelName], <Object?>['device-a']);
     expect(sentMessages[discoverServicesChannelName], <Object?>['device-a']);
@@ -164,67 +251,23 @@ void main() {
   test('unsupported APIs throw QuickBlueException', () async {
     final platform = QuickBlueWindows();
 
+    final unsupported = throwsA(
+      isA<QuickBlueException>().having(
+        (error) => error.code,
+        'code',
+        QuickBlueErrorCode.unsupported,
+      ),
+    );
     expect(await platform.isCompanionAssociationSupported(), isFalse);
-    expect(
+    await expectLater(
       platform.companionAssociate(CompanionAssociationRequest.ble()),
-      throwsA(
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.unsupported,
-        ),
-      ),
+      unsupported,
     );
-    expect(
-      () => platform.companionDisassociate(42),
-      throwsA(
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.unsupported,
-        ),
-      ),
-    );
-    expect(
-      platform.getCompanionAssociations(),
-      throwsA(
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.unsupported,
-        ),
-      ),
-    );
-    expect(
-      () => platform.openL2cap('device-a', 25),
-      throwsA(
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.unsupported,
-        ),
-      ),
-    );
-    expect(
-      () => platform.bondState('device-a'),
-      throwsA(
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.unsupported,
-        ),
-      ),
-    );
-    expect(
-      () => platform.pair('device-a'),
-      throwsA(
-        isA<QuickBlueException>().having(
-          (error) => error.code,
-          'code',
-          QuickBlueErrorCode.unsupported,
-        ),
-      ),
-    );
+    expect(() => platform.companionDisassociate(42), unsupported);
+    await expectLater(platform.getCompanionAssociations(), unsupported);
+    expect(() => platform.openL2cap('device-a', 25), unsupported);
+    expect(() => platform.bondState('device-a'), unsupported);
+    expect(() => platform.pair('device-a'), unsupported);
   });
 
   test('security recovery reports unsupported pairing', () async {
@@ -359,18 +402,7 @@ void main() {
   test(
     'forwards known connection states and ignores unknown connection states',
     () async {
-      const channel = BasicMessageChannel<Object?>(
-        isBluetoothAvailableChannelName,
-        messages.QuickBlueApi.pigeonChannelCodec,
-      );
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockDecodedMessageHandler<Object?>(
-            channel,
-            (_) async => <Object?>[true],
-          );
-
-      final platform = QuickBlueWindows();
-      await platform.isBluetoothAvailable();
+      final platform = await initializedPlatform();
 
       final connectionEvents = <BluetoothConnectionStateChange>[];
       final subscription = platform.connectionStateStream.listen(
@@ -402,8 +434,6 @@ void main() {
         ),
       );
 
-      await pumpEventQueue();
-
       expect(connectionEvents, [
         BluetoothConnectionStateChange(
           deviceId: 'device-a',
@@ -428,16 +458,7 @@ void main() {
   test(
     'startScan forwards non-empty service UUID and manufacturer filters',
     () async {
-      Object? sentMessage;
-      const channel = BasicMessageChannel<Object?>(
-        startScanChannelName,
-        messages.QuickBlueApi.pigeonChannelCodec,
-      );
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-            sentMessage = message;
-            return <Object?>[];
-          });
+      final sentMessage = captureHostCall(startScanChannelName);
 
       final manufacturerData = <int, Uint8List>{
         76: Uint8List.fromList(<int>[1, 2, 3]),
@@ -450,7 +471,7 @@ void main() {
         ),
       );
 
-      final message = sentMessage as List<Object?>;
+      final message = sentMessage();
       expect(message[0], <String>['180d']);
       expect(message[1], manufacturerData);
       expect(message[2], isNull);
@@ -461,16 +482,7 @@ void main() {
   );
 
   test('startScan forwards Windows scan options', () async {
-    Object? sentMessage;
-    const channel = BasicMessageChannel<Object?>(
-      startScanChannelName,
-      messages.QuickBlueApi.pigeonChannelCodec,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-          sentMessage = message;
-          return <Object?>[];
-        });
+    final sentMessage = captureHostCall(startScanChannelName);
 
     await QuickBlueWindows().startScan(
       scanOptions: const ScanOptions(
@@ -486,7 +498,7 @@ void main() {
       ),
     );
 
-    final message = sentMessage as List<Object?>;
+    final message = sentMessage();
     expect(message[2], isNull);
     final options = message[3] as messages.PlatformWindowsScanOptions;
     expect(options.scanningMode, messages.PlatformWindowsScanMode.active);
@@ -497,23 +509,14 @@ void main() {
   });
 
   test('startScan maps common scan options for Windows', () async {
-    Object? sentMessage;
-    const channel = BasicMessageChannel<Object?>(
-      startScanChannelName,
-      messages.QuickBlueApi.pigeonChannelCodec,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-          sentMessage = message;
-          return <Object?>[];
-        });
+    final sentMessage = captureHostCall(startScanChannelName);
 
     await QuickBlueWindows().startScan(
       scanFilter: ScanFilter(rssi: -70),
       scanOptions: const ScanOptions(scanMode: ScanMode.lowLatency),
     );
 
-    final message = sentMessage as List<Object?>;
+    final message = sentMessage();
     expect(message[2], -70);
     final options = message[3] as messages.PlatformWindowsScanOptions;
     expect(options.scanningMode, messages.PlatformWindowsScanMode.active);
@@ -523,35 +526,17 @@ void main() {
   test(
     'requestMtu forwards the device and returns the negotiated MTU',
     () async {
-      Object? sentMessage;
-      const channel = BasicMessageChannel<Object?>(
-        requestMtuChannelName,
-        messages.QuickBlueApi.pigeonChannelCodec,
-      );
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-            sentMessage = message;
-            return <Object?>[247];
-          });
+      final sentMessage = captureHostCall(requestMtuChannelName, [247]);
 
       final mtu = await QuickBlueWindows().requestMtu('device-a', 512);
 
-      expect(sentMessage, <Object?>['device-a', 512]);
+      expect(sentMessage(), <Object?>['device-a', 512]);
       expect(mtu, 247);
     },
   );
 
   test('writeValue completes when the host replies with success', () async {
-    Object? sentMessage;
-    const channel = BasicMessageChannel<Object?>(
-      writeValueChannelName,
-      messages.QuickBlueApi.pigeonChannelCodec,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockDecodedMessageHandler<Object?>(channel, (message) async {
-          sentMessage = message;
-          return <Object?>[null];
-        });
+    final sentMessage = captureHostCall(writeValueChannelName, [null]);
 
     final value = Uint8List.fromList(<int>[0xab, 0xcd]);
     await QuickBlueWindows().writeValue(
@@ -562,13 +547,36 @@ void main() {
       BleOutputProperty.withResponse,
     );
 
-    expect(sentMessage, <Object?>[
+    expect(sentMessage(), <Object?>[
       'device-a',
       '180d',
       '2a37',
       value,
       messages.PlatformBleOutputProperty.withResponse,
     ]);
+  });
+
+  test('readValue maps retired operations to cancellation', () async {
+    const channel = BasicMessageChannel<Object?>(
+      readValueChannelName,
+      messages.QuickBlueApi.pigeonChannelCodec,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockDecodedMessageHandler<Object?>(
+          channel,
+          (_) async => <Object?>['Cancelled', 'GATT operation retired', null],
+        );
+
+    await expectLater(
+      QuickBlueWindows().readValue('device-a', '180d', '2a37'),
+      throwsA(
+        isA<QuickBlueException>().having(
+          (error) => error.code,
+          'code',
+          QuickBlueErrorCode.cancelled,
+        ),
+      ),
+    );
   });
 
   test('readValue maps WinRT access denied to a security error', () async {
@@ -597,18 +605,7 @@ void main() {
   });
 
   test('flutter API callbacks surface shared event streams', () async {
-    const channel = BasicMessageChannel<Object?>(
-      isBluetoothAvailableChannelName,
-      messages.QuickBlueApi.pigeonChannelCodec,
-    );
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockDecodedMessageHandler<Object?>(
-          channel,
-          (_) async => <Object?>[true],
-        );
-
-    final platform = QuickBlueWindows();
-    await platform.isBluetoothAvailable();
+    final platform = await initializedPlatform();
 
     final connection = platform.connectionStateStream.first;
     final service = platform.serviceDiscoveryStream.first;

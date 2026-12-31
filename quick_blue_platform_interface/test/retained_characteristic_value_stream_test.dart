@@ -7,6 +7,82 @@ import 'test_support/fake_quick_blue_platform.dart';
 
 void main() {
   test(
+    'legacy routing preserves service order and isolates device and UUID',
+    () async {
+      final platform = FakeQuickBluePlatform();
+      addTearDown(platform.dispose);
+      final received = <String>[];
+      final bytes = Uint8List.fromList([42]);
+
+      void listen(
+        String device,
+        String service,
+        String characteristic,
+        String label,
+      ) {
+        final subscription = platform
+            .characteristicValueStreamFor(device, service, characteristic)
+            .listen((value) => received.add('$label ${value.single}'));
+        addTearDown(subscription.cancel);
+      }
+
+      listen('a', '180D', '2a37', 'first');
+      listen('b', '180D', '2a37', 'other device');
+      listen('a', '', '2a37', 'empty');
+      listen('a', '180D', '2a38', 'other characteristic');
+      listen('a', '180F', '2A37', 'second');
+      listen('a', '180d', '2A37', 'first again');
+
+      platform.onValueChanged!(
+        'a',
+        '00002a37-0000-1000-8000-00805f9b34fb',
+        bytes,
+      );
+      await pumpEventQueue();
+      expect(received, ['empty 42', 'first 42', 'first again 42', 'second 42']);
+      received.clear();
+
+      platform.handleCharacteristicValueChanged('a', '180f', '2a37', bytes);
+      await pumpEventQueue();
+      expect(received, ['second 42']);
+    },
+  );
+
+  test(
+    'last scoped cancellation leaves global events and callbacks intact',
+    () async {
+      final platform = FakeQuickBluePlatform();
+      addTearDown(platform.dispose);
+      final received = <String>[];
+      final global = platform.characteristicValueStream.listen(
+        (event) => received.add('global ${event.value.single}'),
+      );
+      addTearDown(global.cancel);
+      platform.onValueChanged = (_, _, value) =>
+          received.add('callback ${value.single}');
+
+      final scoped = platform
+          .characteristicValueStreamFor('a', '180d', '2a37')
+          .listen((_) => fail('cancelled listener'));
+      await scoped.cancel();
+      platform.handleCharacteristicValueChanged(
+        'a',
+        '',
+        '2a37',
+        Uint8List.fromList([1]),
+      );
+      platform.handleCharacteristicValueChanged(
+        'a',
+        '180d',
+        '2a37',
+        Uint8List.fromList([2]),
+      );
+      await pumpEventQueue();
+      expect(received, ['callback 1', 'callback 2', 'global 1', 'global 2']);
+    },
+  );
+
+  test(
     'raw value routing only registers controllers while listening',
     () async {
       final routing = CharacteristicLifecycleCoordinator(

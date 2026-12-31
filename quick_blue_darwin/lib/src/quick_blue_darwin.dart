@@ -10,7 +10,6 @@ class QuickBlueDarwin extends QuickBluePlatform {
   QuickBlueDarwin();
 
   final messages.QuickBlueApi _api = messages.QuickBlueApi();
-  messages.QuickBlueFlutterApi? _flutterApi;
   StreamSubscription<messages.PlatformDarwinRestorationEvent>?
   _restorationEventSubscription;
   late final Stream<BlueBluetoothState> _bluetoothStateEvents = messages
@@ -41,8 +40,7 @@ class QuickBlueDarwin extends QuickBluePlatform {
 
   void _ensureInitialized() {
     if (_restorationEventSubscription != null) return;
-    _flutterApi = _FlutterApi(this);
-    messages.QuickBlueFlutterApi.setUp(_flutterApi);
+    messages.QuickBlueFlutterApi.setUp(_FlutterApi(this));
     _restorationEventSubscription = messages.restorationEvents().listen(
       _handleRestorationEvent,
       onError: (Object _, StackTrace _) {
@@ -249,6 +247,8 @@ class QuickBlueDarwin extends QuickBluePlatform {
   Future<BleL2capSocket> openL2cap(String deviceId, int psm) async {
     _ensureInitialized();
 
+    // Failed host opens trigger device-wide cleanup, even across engines.
+    RangeError.checkValueInInterval(psm, 0, 0xffff, 'psm');
     if (_l2capSessions.containsKey(deviceId)) {
       throw QuickBlueException(
         code: QuickBlueErrorCode.invalidState,
@@ -349,9 +349,7 @@ class QuickBlueDarwin extends QuickBluePlatform {
     final serviceUuids = scanFilter.serviceUuids.isEmpty
         ? null
         : scanFilter.serviceUuids;
-    final manufacturerData = scanFilter.manufacturerData?.isEmpty == true
-        ? null
-        : scanFilter.manufacturerData;
+    final manufacturerData = scanFilter.manufacturerData;
 
     try {
       await _api.startScan(
@@ -421,7 +419,7 @@ Future<T> _runDarwinGattOperation<T>({
         final reason = _securityErrorReason(nativeDomain, nativeCode.toInt());
         if (reason != null) {
           Error.throwWithStackTrace(
-            _securityException(
+            QuickBlueSecurityException(
               nativeDomain: nativeDomain,
               nativeCode: nativeCode.toInt(),
               reason: reason,
@@ -493,28 +491,6 @@ QuickBlueSecurityErrorReason? _securityErrorReason(
     };
   }
   return null;
-}
-
-QuickBlueSecurityException _securityException({
-  required String nativeDomain,
-  required int nativeCode,
-  required QuickBlueSecurityErrorReason reason,
-  required String operation,
-  required String deviceId,
-  String? serviceId,
-  String? characteristicId,
-  required String message,
-}) {
-  return QuickBlueSecurityException(
-    reason: reason,
-    nativeDomain: nativeDomain,
-    nativeCode: nativeCode,
-    operation: operation,
-    deviceId: deviceId,
-    serviceId: serviceId,
-    characteristicId: characteristicId,
-    message: message,
-  );
 }
 
 extension on ScanOptions {
@@ -751,14 +727,27 @@ class _FlutterApi extends messages.QuickBlueFlutterApi {
   void onCharacteristicValueChanged(
     messages.PlatformCharacteristicValueChanged valueChanged,
   ) {
-    _handleCharacteristicValueChanged(platform, valueChanged);
+    platform.handleCharacteristicValueChanged(
+      valueChanged.deviceId,
+      valueChanged.serviceUuid,
+      valueChanged.characteristicId,
+      valueChanged.value,
+    );
   }
 
   @override
   void onConnectionStateChange(
     messages.PlatformConnectionStateChange stateChange,
   ) {
-    _handleConnectionStateChange(platform, stateChange);
+    final state = stateChange.state.toBlueConnectionState();
+    if (state == null) return;
+
+    platform.handleConnectionStateChanged(
+      stateChange.deviceId,
+      state,
+      stateChange.gattStatus.toBleStatus(),
+      error: _connectionError(stateChange),
+    );
   }
 
   @override
@@ -773,40 +762,34 @@ class _FlutterApi extends messages.QuickBlueFlutterApi {
   void onServiceDiscovered(
     messages.PlatformServiceDiscovered serviceDiscovered,
   ) {
-    _handleServiceDiscovered(platform, serviceDiscovered);
+    platform.handleServiceDiscovered(
+      serviceDiscovered.deviceId,
+      serviceDiscovered.serviceUuid,
+      serviceDiscovered.characteristics
+          .map(
+            (characteristic) => characteristic.toBluetoothCharacteristicInfo(),
+          )
+          .toList(growable: false),
+    );
   }
 
   @override
   void onServiceDiscoveryComplete(String deviceId) {
     platform.onServiceDiscoveryComplete(deviceId);
   }
-}
 
-void _handleCharacteristicValueChanged(
-  QuickBluePlatform platform,
-  messages.PlatformCharacteristicValueChanged valueChanged,
-) {
-  platform.handleCharacteristicValueChanged(
-    valueChanged.deviceId,
-    valueChanged.serviceUuid,
-    valueChanged.characteristicId,
-    valueChanged.value,
-  );
-}
-
-void _handleConnectionStateChange(
-  QuickBluePlatform platform,
-  messages.PlatformConnectionStateChange stateChange,
-) {
-  final state = stateChange.state.toBlueConnectionState();
-  if (state == null) return;
-
-  platform.handleConnectionStateChanged(
-    stateChange.deviceId,
-    state,
-    stateChange.gattStatus.toBleStatus(),
-    error: _connectionError(stateChange),
-  );
+  @override
+  void onServiceDiscoveryFailed(String deviceId, String message) {
+    platform.handleServiceDiscoveryFailed(
+      deviceId,
+      QuickBlueException(
+        code: QuickBlueErrorCode.operationFailed,
+        operation: 'discoverServices',
+        deviceId: deviceId,
+        message: message,
+      ),
+    );
+  }
 }
 
 QuickBlueException? _connectionError(
@@ -822,7 +805,7 @@ QuickBlueException? _connectionError(
       'CoreBluetooth connection failed with $nativeDomain error $nativeCode.';
   final reason = _securityErrorReason(nativeDomain, nativeCode);
   if (reason != null) {
-    return _securityException(
+    return QuickBlueSecurityException(
       nativeDomain: nativeDomain,
       nativeCode: nativeCode,
       reason: reason,
@@ -837,19 +820,6 @@ QuickBlueException? _connectionError(
     deviceId: stateChange.deviceId,
     details: <String, Object>{'domain': nativeDomain, 'code': nativeCode},
     message: message,
-  );
-}
-
-void _handleServiceDiscovered(
-  QuickBluePlatform platform,
-  messages.PlatformServiceDiscovered serviceDiscovered,
-) {
-  platform.handleServiceDiscovered(
-    serviceDiscovered.deviceId,
-    serviceDiscovered.serviceUuid,
-    serviceDiscovered.characteristics
-        .map((characteristic) => characteristic.toBluetoothCharacteristicInfo())
-        .toList(growable: false),
   );
 }
 
