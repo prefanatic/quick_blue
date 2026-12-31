@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Skip unrelated device listeners when dispatching connection and discovery events.
 - Index multi-UUID service-data filter snapshots on first use.
 - Route connection events to waiting operations by device.
 

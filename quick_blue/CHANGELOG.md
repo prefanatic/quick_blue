@@ -12,6 +12,7 @@
   serialize accessory session registration with invalidation.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
+- Skip unrelated device listeners when dispatching connection and discovery events.
 - Route connection events to waiting operations by device.
 
 - Validate requested notification modes on web even for active subscriptions.

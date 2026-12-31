@@ -10,6 +10,7 @@ import 'bluetooth_device.dart';
 import 'callbacks.dart';
 import 'characteristic_lifecycle.dart';
 import 'connection_lifecycle.dart';
+import 'device_events.dart';
 import 'managed_connection_lifecycle.dart';
 import 'observability.dart';
 import 'operation_wait.dart';
@@ -384,9 +385,8 @@ abstract class QuickBluePlatform extends PlatformInterface {
     );
   }
 
-  final StreamController<BluetoothConnectionStateChange>
-  _connectionStateController =
-      StreamController<BluetoothConnectionStateChange>.broadcast();
+  final _connectionStateController =
+      DeviceEventController<BluetoothConnectionStateChange>();
   late final _allConnectionEvents = _connectionStateController.stream;
   final _operationEvents =
       <String, StreamController<BluetoothConnectionStateChange>>{};
@@ -888,7 +888,7 @@ abstract class QuickBluePlatform extends PlatformInterface {
       status: status,
       error: error,
     );
-    _connectionStateController.add(event);
+    _connectionStateController.add(deviceId, event);
     _operationEvents[deviceId]?.add(event);
     _onConnectionChanged?.call(deviceId, state, status);
   }
