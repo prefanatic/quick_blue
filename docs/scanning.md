@@ -49,10 +49,17 @@ of them can match. Implementers can pass the same `ScanFilter.serviceData`
 copy to `matchesServiceDataFilter` throughout a scan. Caller-owned mutable
 maps still reflect key changes on each call.[^matcher]
 
+For an existing result and a non-null filter snapshot, use
+`BlueScanResult.matchesServiceData(result, snapshot)`. Managed scans use
+this helper to check prefixes directly against the built-in result's stored
+bytes. The public `result.serviceData` getter still copies the payloads.
+Custom results continue to supply their own getters.[^source2]
+
 The [scan benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/scan_service_data.dart)
 times managed filtering of 10,000 synthetic results, including subscription
 setup and teardown. It excludes radio latency and native decoding.[^benchmark]
 
+[^source2]: Scan result model and service-data matching helper.
 [^matcher]: Service-data matcher implementation.
 [^benchmark]: Dart scan lifecycle benchmark and reproduction commands.
 

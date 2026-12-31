@@ -19,6 +19,8 @@
   that do not provide snapshot invalidation.
 - Add `BluetoothReconnectionPolicy` and subscription-owned managed connection
   lifecycle coordination with bounded exponential backoff.
+- Add `BlueScanResult.matchesServiceData` and avoid copying advertised payloads
+  when managed scans match service-data snapshots.
 - Skip service-data checks for weak or already emitted advertisements when
   managed scan filters exclude them.
 - Add explicit chunked characteristic-write helpers with caller-selected

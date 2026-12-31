@@ -26,6 +26,8 @@
   detached clients. Restore notification state on failure, handle batched scans
   and missing adapters, expand short companion UUIDs, and fix connection,
   security, MTU and L2CAP stream lifetimes.
+- Add `BlueScanResult.matchesServiceData` and avoid copying advertised payloads
+  when managed scans match service-data snapshots.
 - Skip service-data checks for weak or already emitted advertisements when
   managed scan filters exclude them.
 - On iOS and macOS, route callbacks to their characteristic instance, wait for

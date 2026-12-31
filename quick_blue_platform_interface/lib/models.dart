@@ -242,6 +242,23 @@ class BlueScanResult {
   /// Service data keyed by service UUID.
   Map<String, Uint8List> get serviceData => _copyStringByteMap(_serviceData);
 
+  /// Whether [result] matches any UUID and payload prefix in [filter].
+  ///
+  /// An empty filter matches every result. Pass the same [ScanFilter.serviceData]
+  /// snapshot for repeated checks to avoid copying built-in results' payloads.
+  /// Custom result getters and ordinary mutable filter maps remain supported.
+  static bool matchesServiceData(
+    BlueScanResult result,
+    Map<String, Uint8List> filter,
+  ) {
+    // Respect custom result getters and keep the copy for custom filter maps.
+    final data =
+        result.runtimeType == BlueScanResult && filter is ServiceDataSnapshot
+        ? result._serviceData
+        : result.serviceData;
+    return matchesServiceDataFilter(filter, data);
+  }
+
   /// Converts this result to a platform event map.
   Map<String, dynamic> toMap() => {
     'name': name,
