@@ -41,8 +41,10 @@ class BleExplorerPage extends StatefulWidget {
 
 class _BleExplorerPageState extends State<BleExplorerPage> {
   late final BleExplorerController _controller;
-  var _eventLogExpanded = false;
-  var _eventLogHeight = _defaultEventLogHeight;
+  final _eventLog = ValueNotifier((
+    expanded: false,
+    height: _defaultEventLogHeight,
+  ));
   var _scanPaneWidth = _defaultScanPaneWidth;
 
   @override
@@ -55,6 +57,7 @@ class _BleExplorerPageState extends State<BleExplorerPage> {
   @override
   void dispose() {
     _controller.removeListener(_showControllerMessage);
+    _eventLog.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -143,12 +146,12 @@ class _BleExplorerPageState extends State<BleExplorerPage> {
   }
 
   void _resizeEventLog(double deltaDy, double maxHeight) {
-    setState(() {
-      _eventLogExpanded = true;
-      _eventLogHeight = (_eventLogHeight - deltaDy)
+    _eventLog.value = (
+      expanded: true,
+      height: (_eventLog.value.height - deltaDy)
           .clamp(_minEventLogHeight, _maxEventLogHeight(maxHeight))
-          .toDouble();
-    });
+          .toDouble(),
+    );
   }
 
   void _resizeScanPane(double deltaDx, double maxWidth) {
@@ -160,9 +163,8 @@ class _BleExplorerPageState extends State<BleExplorerPage> {
   }
 
   void _toggleEventLogExpanded() {
-    setState(() {
-      _eventLogExpanded = !_eventLogExpanded;
-    });
+    final log = _eventLog.value;
+    _eventLog.value = (expanded: !log.expanded, height: log.height);
   }
 
   double _maxEventLogHeight(double maxHeight) {
@@ -179,28 +181,33 @@ class _BleExplorerPageState extends State<BleExplorerPage> {
   }
 
   Widget _buildResizableEventLog({required double maxHeight}) {
-    final eventLogHeight = _eventLogHeight
-        .clamp(_minEventLogHeight, _maxEventLogHeight(maxHeight))
-        .toDouble();
-    return Column(
-      children: [
-        if (_eventLogExpanded)
-          _ResizeHandle(
-            key: const ValueKey('ble_events_resize_handle'),
-            axis: Axis.vertical,
-            onDragUpdate: (delta) => _resizeEventLog(delta, maxHeight),
-          ),
-        SizedBox(
-          key: const ValueKey('ble_events_panel'),
-          height: _eventLogExpanded ? eventLogHeight : _eventLogHeaderHeight,
-          child: _EventLogPanel(
-            events: _controller.events,
-            expanded: _eventLogExpanded,
-            onToggleExpanded: _toggleEventLogExpanded,
-            onClear: _controller.clearEvents,
-          ),
-        ),
-      ],
+    return ValueListenableBuilder(
+      valueListenable: _eventLog,
+      builder: (context, log, _) {
+        final eventLogHeight = log.height
+            .clamp(_minEventLogHeight, _maxEventLogHeight(maxHeight))
+            .toDouble();
+        return Column(
+          children: [
+            if (log.expanded)
+              _ResizeHandle(
+                key: const ValueKey('ble_events_resize_handle'),
+                axis: Axis.vertical,
+                onDragUpdate: (delta) => _resizeEventLog(delta, maxHeight),
+              ),
+            SizedBox(
+              key: const ValueKey('ble_events_panel'),
+              height: log.expanded ? eventLogHeight : _eventLogHeaderHeight,
+              child: _EventLogPanel(
+                events: _controller.events,
+                expanded: log.expanded,
+                onToggleExpanded: _toggleEventLogExpanded,
+                onClear: _controller.clearEvents,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -214,50 +221,10 @@ class _BleExplorerPageState extends State<BleExplorerPage> {
       devices: _controller.discoveredDevices,
       selectedDeviceId: _controller.selectedDeviceId,
       serviceFilterController: _controller.serviceFilterController,
-      androidReportDelayMillisController:
-          _controller.androidReportDelayMillisController,
-      darwinSolicitedServiceUuidsController:
-          _controller.darwinSolicitedServiceUuidsController,
-      linuxRssiController: _controller.linuxRssiController,
-      linuxPathlossController: _controller.linuxPathlossController,
-      linuxPatternController: _controller.linuxPatternController,
-      windowsInRangeThresholdController:
-          _controller.windowsInRangeThresholdController,
-      windowsOutOfRangeThresholdController:
-          _controller.windowsOutOfRangeThresholdController,
-      windowsOutOfRangeTimeoutMillisController:
-          _controller.windowsOutOfRangeTimeoutMillisController,
-      windowsSamplingIntervalMillisController:
-          _controller.windowsSamplingIntervalMillisController,
-      scanAllowDuplicates: _controller.scanAllowDuplicates,
-      scanMode: _controller.scanMode,
-      androidScanMode: _controller.androidScanMode,
-      androidCallbackType: _controller.androidCallbackType,
-      androidMatchMode: _controller.androidMatchMode,
-      androidNumOfMatches: _controller.androidNumOfMatches,
-      androidLegacy: _controller.androidLegacy,
-      androidPhy: _controller.androidPhy,
-      darwinAllowDuplicates: _controller.darwinAllowDuplicates,
-      linuxTransport: _controller.linuxTransport,
-      linuxDuplicateData: _controller.linuxDuplicateData,
-      linuxDiscoverable: _controller.linuxDiscoverable,
-      windowsScanMode: _controller.windowsScanMode,
+      options: _controller,
       onToggleScan: _controller.toggleScan,
       onSelectDevice: (deviceId) =>
           _selectDevice(deviceId, openDetail: openDetailOnSelect),
-      onScanAllowDuplicatesChanged: _controller.setScanAllowDuplicates,
-      onScanModeChanged: _controller.setScanMode,
-      onAndroidScanModeChanged: _controller.setAndroidScanMode,
-      onAndroidCallbackTypeChanged: _controller.setAndroidCallbackType,
-      onAndroidMatchModeChanged: _controller.setAndroidMatchMode,
-      onAndroidNumOfMatchesChanged: _controller.setAndroidNumOfMatches,
-      onAndroidLegacyChanged: _controller.setAndroidLegacy,
-      onAndroidPhyChanged: _controller.setAndroidPhy,
-      onDarwinAllowDuplicatesChanged: _controller.setDarwinAllowDuplicates,
-      onLinuxTransportChanged: _controller.setLinuxTransport,
-      onLinuxDuplicateDataChanged: _controller.setLinuxDuplicateData,
-      onLinuxDiscoverableChanged: _controller.setLinuxDiscoverable,
-      onWindowsScanModeChanged: _controller.setWindowsScanMode,
     );
   }
 

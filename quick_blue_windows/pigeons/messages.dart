@@ -125,6 +125,7 @@ class PlatformCharacteristicValueChanged {
 
 @HostApi()
 abstract class QuickBlueApi {
+  @async
   bool isBluetoothAvailable();
   void startScan({
     List<String>? serviceUuids,
@@ -133,6 +134,7 @@ abstract class QuickBlueApi {
     PlatformWindowsScanOptions? options,
   });
   void stopScan();
+  @async
   List<String> connectedDeviceIds(List<String> serviceUuids);
   void connect(String deviceId);
   void disconnect(String deviceId);
@@ -149,7 +151,7 @@ abstract class QuickBlueApi {
   );
 
   @async
-  void readValue(String deviceId, String service, String characteristic);
+  Uint8List readValue(String deviceId, String service, String characteristic);
 
   @async
   void writeValue(

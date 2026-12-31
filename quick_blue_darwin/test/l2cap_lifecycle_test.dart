@@ -58,6 +58,20 @@ void main() {
     }
   });
 
+  test('invalid PSM never opens or closes a peer channel', () async {
+    var opens = 0;
+    mock('openL2cap', (_) async {
+      opens++;
+      return <Object?>['IllegalArgument', 'Invalid PSM', null];
+    });
+    final platform = QuickBlueDarwin();
+    for (final psm in [-1, 65536]) {
+      await expectLater(platform.openL2cap('d', psm), throwsRangeError);
+    }
+    await pumpEventQueue();
+    expect([opens, closes, cancels], [0, 0, 0]);
+  });
+
   testWidgets('observes opened delivered before host reply', (tester) async {
     mock('openL2cap', (_) async {
       await emit(
@@ -100,9 +114,12 @@ void main() {
     });
   }
 
-  Future<BleL2capSocket> open(WidgetTester tester) async {
+  Future<BleL2capSocket> open(
+    WidgetTester tester, [
+    QuickBlueDarwin? platform,
+  ]) async {
     mock('openL2cap', (_) async => <Object?>[null]);
-    final opening = QuickBlueDarwin().openL2cap('d', 25);
+    final opening = (platform ?? QuickBlueDarwin()).openL2cap('d', 25);
     await tester.pump();
     await emit(messages.PlatformL2CapSocketEvent(deviceId: 'd', opened: true));
     await tester.pump();
@@ -113,12 +130,7 @@ void main() {
     QuickBlueDarwin platform,
     WidgetTester tester,
   ) async {
-    mock('openL2cap', (_) async => <Object?>[null]);
-    final opening = platform.openL2cap('d', 25);
-    await tester.pump();
-    await emit(messages.PlatformL2CapSocketEvent(deviceId: 'd', opened: true));
-    await tester.pump();
-    final socket = await opening;
+    final socket = await open(tester, platform);
     socket.stream.listen((_) {});
     return socket;
   }

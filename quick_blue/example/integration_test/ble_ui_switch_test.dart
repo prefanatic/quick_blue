@@ -2,8 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:quick_blue/quick_blue.dart';
 import 'package:quick_blue_example/main.dart';
+import 'package:quick_blue_example/src/ble_explorer_controller.dart';
+
+import 'support/ble_test_support.dart';
 
 const _scanSeconds = int.fromEnvironment(
   'QUICK_BLUE_SWITCH_SCAN_SECONDS',
@@ -44,7 +46,9 @@ void main() {
         return;
       }
 
-      final bluetoothAvailable = await _waitForBluetoothAvailable();
+      final bluetoothAvailable = await waitForBluetooth(
+        _bluetoothReadyTimeoutSeconds,
+      );
       if (!bluetoothAvailable) {
         markTestSkipped(
           'Bluetooth is not powered on, unavailable, or permission was denied.',
@@ -66,15 +70,25 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ble_scan_button')));
       await tester.pump();
 
-      final firstPattern = RegExp(_firstNamePattern, caseSensitive: false);
-      final secondPattern = RegExp(_secondNamePattern, caseSensitive: false);
-      final firstRow = _deviceRow(firstPattern);
-      final secondRow = _deviceRow(secondPattern);
-
-      await _waitForDeviceRow(tester, firstRow, _seconds(_scanSeconds, 15));
-      await _waitForDeviceRow(tester, secondRow, _seconds(_scanSeconds, 15));
-
-      await _tapVisible(tester, firstRow);
+      final controller = tester
+          .widgetList<AnimatedBuilder>(find.byType(AnimatedBuilder))
+          .map((builder) => builder.animation)
+          .whereType<BleExplorerController>()
+          .single;
+      final matcher = SwitchTargetMatcher(
+        RegExp(_firstNamePattern, caseSensitive: false),
+        RegExp(_secondNamePattern, caseSensitive: false),
+      );
+      SwitchTargets? pair;
+      await _waitForCondition(tester, seconds(_scanSeconds, 15), () {
+        for (final device in controller.devices.values) {
+          pair = matcher.add(device);
+          if (pair != null) return true;
+        }
+        return false;
+      }, 'Expected two distinct matching peripherals.');
+      final targets = pair!;
+      await _tapVisible(tester, find.byKey(ValueKey(targets.first.deviceId)));
       await _waitForFinder(
         tester,
         find.byKey(const ValueKey('ble_connect_button')),
@@ -84,14 +98,31 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('ble_connect_button')));
       await tester.pump();
       await Future<void>.delayed(
-        Duration(milliseconds: _positive(_switchDelayMilliseconds, 600)),
+        Duration(milliseconds: positive(_switchDelayMilliseconds, 600)),
       );
 
+      await tester.pump();
+      expect(
+        find.text('Connecting'),
+        findsOneWidget,
+        reason: 'First connection must still be pending at handoff.',
+      );
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
 
-      await _waitForDeviceRow(tester, secondRow, const Duration(seconds: 5));
-      await _tapVisible(tester, secondRow);
+      await _tapVisible(
+        tester,
+        find.byKey(ValueKey(targets.second.deviceId)),
+        beforeTap: () {
+          expect(controller.selectedDeviceId, targets.first.deviceId);
+          expect(
+            controller.connecting,
+            isTrue,
+            reason: 'First connection settled before the second selection.',
+          );
+          expect(controller.connected, isFalse);
+        },
+      );
       await _waitForFinder(
         tester,
         find.byKey(const ValueKey('ble_connect_button')),
@@ -102,9 +133,11 @@ void main() {
       await _waitForFinder(
         tester,
         find.text('connected'),
-        _seconds(_secondConnectTimeoutSeconds, 15),
+        seconds(_secondConnectTimeoutSeconds, 15),
       );
 
+      expect(controller.selectedDeviceId, targets.second.deviceId);
+      expect(controller.connected, isTrue);
       final disconnect = find.text('Disconnect');
       if (disconnect.evaluate().isNotEmpty) {
         await tester.tap(disconnect);
@@ -117,20 +150,6 @@ void main() {
 
 bool _supportsUiSwitchRegression(TargetPlatform platform) {
   return platform == TargetPlatform.macOS || platform == TargetPlatform.linux;
-}
-
-Finder _deviceRow(RegExp namePattern) {
-  return find.byWidgetPredicate((widget) {
-    final key = widget.key;
-    if (key is! ValueKey<String>) {
-      return false;
-    }
-    const prefix = 'ble_device_row_name_';
-    if (!key.value.startsWith(prefix)) {
-      return false;
-    }
-    return namePattern.hasMatch(key.value.substring(prefix.length));
-  });
 }
 
 Future<void> _waitForEnabledButton(WidgetTester tester, Finder finder) async {
@@ -156,10 +175,10 @@ Future<void> _waitForFinder(
   );
 }
 
-Future<void> _waitForDeviceRow(
+Future<void> _waitForRows(
   WidgetTester tester,
-  Finder finder,
   Duration timeout,
+  bool Function() ready,
 ) async {
   final deadline = DateTime.now().add(timeout);
   var dragOffset = -240.0;
@@ -167,7 +186,7 @@ Future<void> _waitForDeviceRow(
 
   do {
     await tester.pump(const Duration(milliseconds: 100));
-    if (finder.evaluate().isNotEmpty) {
+    if (ready()) {
       return;
     }
 
@@ -183,17 +202,26 @@ Future<void> _waitForDeviceRow(
   } while (DateTime.now().isBefore(deadline));
 
   fail(
-    'Timed out waiting for device row: $finder\n'
+    'Timed out waiting for the requested device rows.\n'
     'Visible device rows:\n${_visibleDeviceRows()}',
   );
 }
 
-Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
-  await _waitForDeviceRow(tester, finder, const Duration(seconds: 5));
+Future<void> _tapVisible(
+  WidgetTester tester,
+  Finder finder, {
+  VoidCallback? beforeTap,
+}) async {
+  await _waitForRows(
+    tester,
+    const Duration(seconds: 5),
+    () => finder.evaluate().isNotEmpty,
+  );
   final target = finder.first;
   await tester.ensureVisible(target);
   await tester.pump();
   final rect = tester.getRect(target);
+  beforeTap?.call();
   await tester.tapAt(Offset(rect.left + 24, rect.top + 14));
   await tester.pump();
 }
@@ -228,27 +256,4 @@ Future<void> _waitForCondition(
     }
   } while (DateTime.now().isBefore(deadline));
   fail(failureMessage);
-}
-
-Future<bool> _waitForBluetoothAvailable() async {
-  final deadline = DateTime.now().add(
-    _seconds(_bluetoothReadyTimeoutSeconds, 8),
-  );
-
-  do {
-    if (await QuickBlue.isBluetoothAvailable()) {
-      return true;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-  } while (DateTime.now().isBefore(deadline));
-
-  return false;
-}
-
-Duration _seconds(int value, int fallback) {
-  return Duration(seconds: _positive(value, fallback));
-}
-
-int _positive(int value, int fallback) {
-  return value > 0 ? value : fallback;
 }

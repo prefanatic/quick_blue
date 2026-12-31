@@ -4,7 +4,7 @@ title: "Use the BLE explorer and test profiles"
 description: "Exercise device workflows and choose an integration test that proves the intended behavior."
 tags: ["example", "testing"]
 
-sources: [{"id": "source1", "resource": "../quick_blue/example/lib/src/ble_explorer_controller.dart"}, {"id": "source2", "resource": "../quick_blue/example/README.md"}, {"id": "source3", "resource": "../quick_blue/example/integration_test/ble_smoke_test.dart"}, {"id": "source4", "resource": "../quick_blue/example/integration_test/ble_characteristic_benchmark_test.dart"}, {"id": "lifecycle_tests", "resource": "../quick_blue/example/test/src/explorer_lifecycle_test.dart"}, {"id": "epoch_tests", "resource": "../quick_blue/example/test/src/explorer_gatt_epoch_test.dart"}, {"id": "cleanup_tests", "resource": "../quick_blue/example/test/src/ble_gatt_session_test.dart"}]
+sources: [{"id": "source1", "resource": "../quick_blue/example/lib/src/ble_explorer_controller.dart"}, {"id": "source2", "resource": "../quick_blue/example/README.md"}, {"id": "source3", "resource": "../quick_blue/example/integration_test/ble_smoke_test.dart"}, {"id": "source4", "resource": "../quick_blue/example/integration_test/ble_characteristic_benchmark_test.dart"}, {"id": "lifecycle_tests", "resource": "../quick_blue/example/test/src/explorer_lifecycle_test.dart"}, {"id": "races", "resource": "../quick_blue/example/test/src/explorer_races_test.dart"}, {"id": "controls", "resource": "../quick_blue/example/test/widget_test.dart"}, {"id": "epoch_tests", "resource": "../quick_blue/example/test/src/explorer_gatt_epoch_test.dart"}, {"id": "cleanup_tests", "resource": "../quick_blue/example/test/src/ble_gatt_session_test.dart"}]
 ---
 
 # Use the BLE explorer and test profiles
@@ -15,6 +15,15 @@ inspection and characteristic interaction; its controller is a concrete lifecycl
 reference, not a requirement to copy its UI into your app.
 
 ## Explorer connection ownership
+
+Repeated starts share one explorer scan. Stopping or shutting down during startup
+prevents a pending start from acquiring a listener. A read that finishes after a
+selection change cannot update the new selection, even when both peripherals
+expose the same characteristic.
+
+Choose **Default** in a scan menu to clear its override. A characteristic with
+one supported write mode shows a disabled **No response** checkbox. On narrow
+screens, the detail view lets you expand or resize the event log immediately.
 
 The controller uses public `BluetoothDevice.connect(cancellationToken: ...)` and
 `disconnect(timeout: ...)`, not raw platform calls or an extra terminal-event

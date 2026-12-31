@@ -1,9 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:quick_blue/quick_blue.dart';
+
+import 'support/ble_test_support.dart';
 
 const _scanSeconds = int.fromEnvironment(
   'QUICK_BLUE_STRESS_SCAN_SECONDS',
@@ -34,7 +37,7 @@ void main() {
   testWidgets('repeated BLE lifecycle and two-device isolation stress', (
     _,
   ) async {
-    if (!_supportsBleStress(defaultTargetPlatform)) {
+    if (!supportsNativeBle(defaultTargetPlatform)) {
       markTestSkipped(
         'This stress test targets platforms supported by quick_blue.',
       );
@@ -47,7 +50,7 @@ void main() {
       );
       return;
     }
-    if (!await _waitForBluetoothAvailable()) {
+    if (!await waitForBluetooth(_bluetoothReadyTimeoutSeconds)) {
       fail(
         'Bluetooth is not powered on, unavailable, or permission was denied.',
       );
@@ -58,12 +61,12 @@ void main() {
     final second = targets.second == null
         ? null
         : QuickBlue.device(targets.second!.deviceId);
-    addTearDown(() => _bestEffortDisconnect(first));
+    addTearDown(() => bestEffortDisconnect(first));
     if (second != null) {
-      addTearDown(() => _bestEffortDisconnect(second));
+      addTearDown(() => bestEffortDisconnect(second));
     }
 
-    final iterations = _positive(_iterations, 3);
+    final iterations = positive(_iterations, 3);
     for (var iteration = 1; iteration <= iterations; iteration += 1) {
       final rescanned = await _scanForTargets();
       expect(rescanned.first.deviceId, targets.first.deviceId);
@@ -101,7 +104,7 @@ void main() {
       final failedOperations = await _exerciseGattDisconnectRace(first);
       debugPrint(
         'BLE lifecycle stress: GATT/disconnect iteration '
-        '$iteration/$iterations settled with $failedOperations cancelled '
+        '$iteration/$iterations settled with $failedOperations cancelled or disconnected '
         'operation(s) for ${first.deviceId}.',
       );
     }
@@ -146,14 +149,6 @@ void main() {
       'iterations=$iterations, cancelledDiscoveries=$cancelledDiscoveries.',
     );
   }, timeout: const Timeout(Duration(minutes: 5)));
-}
-
-bool _supportsBleStress(TargetPlatform platform) {
-  return platform == TargetPlatform.android ||
-      platform == TargetPlatform.iOS ||
-      platform == TargetPlatform.macOS ||
-      platform == TargetPlatform.windows ||
-      platform == TargetPlatform.linux;
 }
 
 Future<List<BluetoothService>> _exerciseCleanLifecycle(
@@ -285,8 +280,34 @@ Future<int> _exerciseGattDisconnectRace(BluetoothDevice device) async {
   await device.disconnect().timeout(_operationTimeout);
   final outcomes = await Future.wait(operations).timeout(_operationTimeout);
 
+  final count = countDisconnectedOperations(
+    outcomes.map((outcome) => outcome.error),
+  );
   await _exerciseCleanLifecycle(device);
-  return outcomes.where((outcome) => outcome.error != null).length;
+  return count;
+}
+
+int countDisconnectedOperations(Iterable<Object?> errors) {
+  var count = 0;
+  for (final error in errors) {
+    if (error == null) continue;
+    final disconnected = switch (error) {
+      QuickBlueException() =>
+        error.code == QuickBlueErrorCode.cancelled ||
+            error.failureReason == QuickBlueFailureReason.remoteDisconnected ||
+            error.failureReason == QuickBlueFailureReason.callerCancelled,
+      // WinRT reports GattCommunicationStatus.Unreachable as status 1.
+      PlatformException(
+        code: 'ReadValueFailed' || 'SetNotifiableFailed',
+        details: 1,
+      ) =>
+        true,
+      _ => false,
+    };
+    if (!disconnected) throw error;
+    count++;
+  }
+  return count;
 }
 
 Future<int> _exerciseOversizedWriteFailures(BluetoothDevice device) async {
@@ -334,7 +355,7 @@ Future<int> _exerciseOversizedWriteFailures(BluetoothDevice device) async {
     }
     return outcomes.length;
   } finally {
-    await _bestEffortDisconnect(device);
+    await bestEffortDisconnect(device);
   }
 }
 
@@ -458,13 +479,12 @@ Future<void> _readFirstReadableConcurrently(
   List<BluetoothService> services,
 ) async {
   final target = _firstReadable(services);
-  final values = await Future.wait(
+  await Future.wait(
     List.generate(
       8,
       (_) => device.readValue(target.serviceUuid, target.characteristic.uuid),
     ),
   ).timeout(_operationTimeout);
-  expect(values, hasLength(8));
 }
 
 Future<void> _exerciseNotificationToggleRace(
@@ -554,21 +574,13 @@ Future<void> _exerciseRejectedWrites(
   );
 }
 
-_GattTarget _firstReadable(List<BluetoothService> services) {
+_GattTarget? _firstTarget(
+  List<BluetoothService> services,
+  bool Function(BluetoothCharacteristicInfo) matches,
+) {
   for (final service in services) {
     for (final characteristic in service.characteristicDetails) {
-      if (characteristic.canRead) {
-        return _GattTarget(service.uuid, characteristic);
-      }
-    }
-  }
-  fail('No readable characteristic was discovered.');
-}
-
-_GattTarget? _firstNotifiable(List<BluetoothService> services) {
-  for (final service in services) {
-    for (final characteristic in service.characteristicDetails) {
-      if (characteristic.canNotify || characteristic.canIndicate) {
+      if (matches(characteristic)) {
         return _GattTarget(service.uuid, characteristic);
       }
     }
@@ -576,35 +588,29 @@ _GattTarget? _firstNotifiable(List<BluetoothService> services) {
   return null;
 }
 
-_GattTarget? _firstReadOnly(List<BluetoothService> services) {
-  for (final service in services) {
-    for (final characteristic in service.characteristicDetails) {
-      if (characteristic.canRead &&
-          !characteristic.canWriteWithResponse &&
-          !characteristic.canWriteWithoutResponse) {
-        return _GattTarget(service.uuid, characteristic);
-      }
-    }
-  }
-  return null;
-}
+_GattTarget _firstReadable(List<BluetoothService> services) =>
+    _firstTarget(services, (c) => c.canRead) ??
+    fail('No readable characteristic was discovered.');
 
-_GattTarget? _firstWritableWithResponse(List<BluetoothService> services) {
-  for (final service in services) {
-    for (final characteristic in service.characteristicDetails) {
-      if (characteristic.canWriteWithResponse) {
-        return _GattTarget(service.uuid, characteristic);
-      }
-    }
-  }
-  return null;
-}
+_GattTarget? _firstNotifiable(List<BluetoothService> services) =>
+    _firstTarget(services, (c) => c.canNotify || c.canIndicate);
+
+_GattTarget? _firstReadOnly(List<BluetoothService> services) => _firstTarget(
+  services,
+  (c) => c.canRead && !c.canWriteWithResponse && !c.canWriteWithoutResponse,
+);
+
+_GattTarget? _firstWritableWithResponse(List<BluetoothService> services) =>
+    _firstTarget(services, (c) => c.canWriteWithResponse);
 
 Future<_StressTargets> _scanForTargets() async {
   final firstPattern = RegExp(_firstNamePattern, caseSensitive: false);
   final secondPattern = _secondNamePattern.isEmpty
       ? null
       : RegExp(_secondNamePattern, caseSensitive: false);
+  final matcher = secondPattern == null
+      ? null
+      : SwitchTargetMatcher(firstPattern, secondPattern);
   BlueScanResult? first;
   BlueScanResult? second;
   final seen = <String, BlueScanResult>{};
@@ -612,20 +618,17 @@ Future<_StressTargets> _scanForTargets() async {
 
   final subscription = QuickBlue.scanResults().listen((result) {
     seen[result.deviceId] = result;
-    if (first == null && firstPattern.hasMatch(result.name)) {
-      first = result;
-    }
-    if (secondPattern != null &&
-        second == null &&
-        secondPattern.hasMatch(result.name) &&
-        result.deviceId != first?.deviceId) {
-      second = result;
+    if (first != null) return;
+    if (matcher == null) {
+      if (firstPattern.hasMatch(result.name)) first = result;
+    } else {
+      final pair = matcher.add(result);
+      first = pair?.first;
+      second = pair?.second;
     }
   }, onError: errors.add);
 
-  final deadline = DateTime.now().add(
-    Duration(seconds: _positive(_scanSeconds, 15)),
-  );
+  final deadline = DateTime.now().add(seconds(_scanSeconds, 15));
   while (DateTime.now().isBefore(deadline) &&
       (first == null || (secondPattern != null && second == null))) {
     await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -636,7 +639,7 @@ Future<_StressTargets> _scanForTargets() async {
     throw StateError('BLE scan failed: ${errors.first}');
   }
   if (first == null || (secondPattern != null && second == null)) {
-    final advertisements = seen.values.map(_describeScanResult).join('\n');
+    final advertisements = seen.values.map(describeScanResult).join('\n');
     fail(
       'Could not find the required BLE lifecycle stress target(s).\n'
       'First pattern: $_firstNamePattern\n'
@@ -649,38 +652,9 @@ Future<_StressTargets> _scanForTargets() async {
   return _StressTargets(first: first!, second: second);
 }
 
-Future<bool> _waitForBluetoothAvailable() async {
-  final deadline = DateTime.now().add(
-    Duration(seconds: _positive(_bluetoothReadyTimeoutSeconds, 8)),
-  );
-  do {
-    if (await QuickBlue.isBluetoothAvailable()) {
-      return true;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-  } while (DateTime.now().isBefore(deadline));
-  return false;
-}
+Duration get _operationTimeout => seconds(_operationTimeoutSeconds, 15);
 
-Future<void> _bestEffortDisconnect(BluetoothDevice device) async {
-  try {
-    await device.disconnect().timeout(const Duration(seconds: 5));
-  } catch (_) {
-    // The stress flow may have already disconnected the target.
-  }
-}
-
-Duration get _operationTimeout =>
-    Duration(seconds: _positive(_operationTimeoutSeconds, 15));
-
-Duration get _scanTimeout => Duration(seconds: _positive(_scanSeconds, 15));
-
-int _positive(int value, int fallback) => value > 0 ? value : fallback;
-
-String _describeScanResult(BlueScanResult result) {
-  final name = result.name.trim().isEmpty ? '<unnamed>' : result.name.trim();
-  return '$name (${result.deviceId}, RSSI ${result.rssi})';
-}
+Duration get _scanTimeout => seconds(_scanSeconds, 15);
 
 enum _DiscoveryRaceOutcome { completedBeforeDisconnect, cancelled }
 

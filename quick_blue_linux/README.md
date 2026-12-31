@@ -62,7 +62,8 @@ also makes it unusable; create a fresh instance. See
 python3 ../scripts/check-headless-consumer.py --dart /absolute/dart-sdk/bin/dart
 ```
 
-Run this from the package directory with a standalone Dart 3.13 SDK. It creates
+Run this from the package directory with a standalone Dart 3.13 SDK and Python 3
+with PyYAML 6.x. It creates
 external matched-source copies, runs `dart test`/analysis and compiles the CLI
 plus a fake-device workflow. It does not access hardware. You can also run
 `flutter test` in the development workspace, but that does not check installation

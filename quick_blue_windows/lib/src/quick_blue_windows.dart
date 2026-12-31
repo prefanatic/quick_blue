@@ -4,8 +4,6 @@ import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart
 import 'messages.g.dart' as messages;
 
 class QuickBlueWindows extends QuickBluePlatform {
-  QuickBlueWindows();
-
   static const EventChannel _scanResults = EventChannel(
     'quick_blue/event.scanResult',
   );
@@ -46,6 +44,13 @@ class QuickBlueWindows extends QuickBluePlatform {
     );
   }
 
+  static QuickBlueException _unsupported(String operation, String message) =>
+      QuickBlueException(
+        code: QuickBlueErrorCode.unsupported,
+        operation: operation,
+        message: message,
+      );
+
   static const _companionUnsupported =
       'Companion device association is not supported on Windows.';
   static const _pairingUnsupported =
@@ -58,29 +63,17 @@ class QuickBlueWindows extends QuickBluePlatform {
   Future<CompanionAssociation?> companionAssociate(
     CompanionAssociationRequest request,
   ) async {
-    throw const QuickBlueException(
-      code: QuickBlueErrorCode.unsupported,
-      operation: 'companionAssociate',
-      message: _companionUnsupported,
-    );
+    throw _unsupported('companionAssociate', _companionUnsupported);
   }
 
   @override
   Future<void> companionDisassociate(int associationId) {
-    throw const QuickBlueException(
-      code: QuickBlueErrorCode.unsupported,
-      operation: 'companionDisassociate',
-      message: _companionUnsupported,
-    );
+    throw _unsupported('companionDisassociate', _companionUnsupported);
   }
 
   @override
   Future<List<CompanionAssociation>> getCompanionAssociations() async {
-    throw const QuickBlueException(
-      code: QuickBlueErrorCode.unsupported,
-      operation: 'getCompanionAssociations',
-      message: _companionUnsupported,
-    );
+    throw _unsupported('getCompanionAssociations', _companionUnsupported);
   }
 
   @override
@@ -106,20 +99,12 @@ class QuickBlueWindows extends QuickBluePlatform {
 
   @override
   Future<BluetoothBondState> bondState(String deviceId) {
-    throw const QuickBlueException(
-      code: QuickBlueErrorCode.unsupported,
-      operation: 'bondState',
-      message: _pairingUnsupported,
-    );
+    throw _unsupported('bondState', _pairingUnsupported);
   }
 
   @override
   Future<void> pair(String deviceId) {
-    throw const QuickBlueException(
-      code: QuickBlueErrorCode.unsupported,
-      operation: 'pair',
-      message: _pairingUnsupported,
-    );
+    throw _unsupported('pair', _pairingUnsupported);
   }
 
   @override
@@ -136,10 +121,9 @@ class QuickBlueWindows extends QuickBluePlatform {
 
   @override
   Future<BleL2capSocket> openL2cap(String deviceId, int psm) {
-    throw const QuickBlueException(
-      code: QuickBlueErrorCode.unsupported,
-      operation: 'openL2cap',
-      message: 'L2CAP sockets are not supported on Windows.',
+    throw _unsupported(
+      'openL2cap',
+      'L2CAP sockets are not supported on Windows.',
     );
   }
 
@@ -148,8 +132,19 @@ class QuickBlueWindows extends QuickBluePlatform {
     String deviceId,
     String service,
     String characteristic,
+  ) async {
+    await readCharacteristicValue(deviceId, service, characteristic);
+  }
+
+  @override
+  Future<Uint8List> readCharacteristicValue(
+    String deviceId,
+    String service,
+    String characteristic,
   ) {
     _ensureInitialized();
+    // The native host still broadcasts the value to all attached engines.
+    // Only the per-request response can identify the initiating read.
     return _runWindowsGattOperation(
       operation: 'readValue',
       deviceId: deviceId,
@@ -196,11 +191,17 @@ class QuickBlueWindows extends QuickBluePlatform {
     ScanOptions scanOptions = ScanOptions.defaults,
   }) async {
     _ensureInitialized();
+    final manufacturerData = scanFilter.manufacturerData;
+    if (manufacturerData != null) {
+      for (final id in manufacturerData.keys) {
+        RangeError.checkValueInInterval(id, 0, 0xffff, 'manufacturerId');
+      }
+    }
     _activeScanServiceData = scanFilter.serviceData;
     try {
       await _api.startScan(
         serviceUuids: scanFilter.serviceUuids,
-        manufacturerData: scanFilter.manufacturerData,
+        manufacturerData: manufacturerData,
         rssi: scanFilter.rssi,
         options: scanOptions.toPlatformWindowsScanOptions(
           scanFilter: scanFilter,
@@ -257,6 +258,16 @@ Future<T> _runWindowsGattOperation<T>({
   try {
     return await action();
   } on PlatformException catch (error, stackTrace) {
+    if (error.code == 'Cancelled') {
+      Error.throwWithStackTrace(
+        QuickBlueException(
+          code: QuickBlueErrorCode.cancelled,
+          operation: operation,
+          message: error.message ?? 'GATT operation retired',
+        ),
+        stackTrace,
+      );
+    }
     final status = error.details;
     if (status is! num || status.toInt() != 3) {
       rethrow;
@@ -289,7 +300,12 @@ extension on ScanOptions {
       signalStrengthFilter:
           windows.signalStrengthFilter
               ?.toPlatformWindowsSignalStrengthFilter() ??
-          scanFilter.rssi?.toPlatformWindowsSignalStrengthFilter(),
+          switch (scanFilter.rssi) {
+            null => null,
+            final rssi => messages.PlatformWindowsSignalStrengthFilter(
+              inRangeThresholdInDBm: rssi,
+            ),
+          },
     );
   }
 }
@@ -326,23 +342,8 @@ extension on WindowsSignalStrengthFilter {
   }
 }
 
-extension on int {
-  messages.PlatformWindowsSignalStrengthFilter
-  toPlatformWindowsSignalStrengthFilter() {
-    return messages.PlatformWindowsSignalStrengthFilter(
-      inRangeThresholdInDBm: this,
-    );
-  }
-}
-
 BlueScanResult _scanResultFromEvent(Object? item) {
   final map = Map<String, dynamic>.from(item as Map);
-  final serviceData = map['serviceData'];
-  if (serviceData is Map) {
-    map['serviceData'] = serviceData.map(
-      (key, value) => MapEntry(key as String, value as Uint8List),
-    );
-  }
   return BlueScanResult.fromMap(map);
 }
 
@@ -355,14 +356,26 @@ class _FlutterApi extends messages.QuickBlueFlutterApi {
   void onCharacteristicValueChanged(
     messages.PlatformCharacteristicValueChanged valueChanged,
   ) {
-    _handleCharacteristicValueChanged(platform, valueChanged);
+    platform.handleCharacteristicValueChanged(
+      valueChanged.deviceId,
+      valueChanged.serviceUuid,
+      valueChanged.characteristicId,
+      valueChanged.value,
+    );
   }
 
   @override
   void onConnectionStateChange(
     messages.PlatformConnectionStateChange stateChange,
   ) {
-    _handleConnectionStateChange(platform, stateChange);
+    final state = stateChange.state.toBlueConnectionState();
+    if (state == null) return;
+
+    platform.onConnectionChanged?.call(
+      stateChange.deviceId,
+      state,
+      stateChange.gattStatus.toBleStatus(),
+    );
   }
 
   @override
@@ -377,52 +390,21 @@ class _FlutterApi extends messages.QuickBlueFlutterApi {
   void onServiceDiscovered(
     messages.PlatformServiceDiscovered serviceDiscovered,
   ) {
-    _handleServiceDiscovered(platform, serviceDiscovered);
+    platform.handleServiceDiscovered(
+      serviceDiscovered.deviceId,
+      serviceDiscovered.serviceUuid,
+      serviceDiscovered.characteristics
+          .map(
+            (characteristic) => characteristic.toBluetoothCharacteristicInfo(),
+          )
+          .toList(growable: false),
+    );
   }
 
   @override
   void onServiceDiscoveryComplete(String deviceId) {
     platform.onServiceDiscoveryComplete(deviceId);
   }
-}
-
-void _handleCharacteristicValueChanged(
-  QuickBluePlatform platform,
-  messages.PlatformCharacteristicValueChanged valueChanged,
-) {
-  platform.handleCharacteristicValueChanged(
-    valueChanged.deviceId,
-    valueChanged.serviceUuid,
-    valueChanged.characteristicId,
-    valueChanged.value,
-  );
-}
-
-void _handleConnectionStateChange(
-  QuickBluePlatform platform,
-  messages.PlatformConnectionStateChange stateChange,
-) {
-  final state = stateChange.state.toBlueConnectionState();
-  if (state == null) return;
-
-  platform.onConnectionChanged?.call(
-    stateChange.deviceId,
-    state,
-    stateChange.gattStatus.toBleStatus(),
-  );
-}
-
-void _handleServiceDiscovered(
-  QuickBluePlatform platform,
-  messages.PlatformServiceDiscovered serviceDiscovered,
-) {
-  platform.handleServiceDiscovered(
-    serviceDiscovered.deviceId,
-    serviceDiscovered.serviceUuid,
-    serviceDiscovered.characteristics
-        .map((characteristic) => characteristic.toBluetoothCharacteristicInfo())
-        .toList(growable: false),
-  );
 }
 
 extension _PlatformCharacteristicExtension on messages.PlatformCharacteristic {

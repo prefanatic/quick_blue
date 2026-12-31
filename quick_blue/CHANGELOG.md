@@ -2,16 +2,39 @@
 
 - Drain Android L2CAP writes on local close with a 15-second deadline.
   Retire stale discovery callbacks and drop unusable notification claims after failed rollback.
+- Prevent removed Linux devices from returning during detach and clean up
+  Windows notification writes that outlive their requesting engine.
+- Reject invalid Darwin L2CAP PSMs before touching the shared channel and
+  serialize accessory session registration with invalidation.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
 - Route connection events to waiting operations by device.
+
+- Validate requested notification modes on web even for active subscriptions.
+  Limit browser hardware write approval to one selection and its unchanged
+  profile. Fix example scan, device switching and controls, smoke-test
+  expectations, disconnect race checks and native runner targets.
+
 - On Android, surface discovery failures, retire stalled GATT queues and isolate
   detached clients. Restore notification state on failure, handle batched scans
   and missing adapters, expand short companion UUIDs, and fix connection,
   security, MTU and L2CAP stream lifetimes.
+- On iOS and macOS, route callbacks to their characteristic instance, wait for
+  duplicate services and report discovery and L2CAP failures. Reject invalid
+  numeric IDs, noncanonical device UUIDs and multiple manufacturer filters.
+  Allow AccessorySetupKit retry after invalidation.
+
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
+- On Windows, return the requested read even during notifications, await radio
+  state and enumerate system connections. Correct 128-bit advertisement UUIDs
+  and validate manufacturer IDs. Retire stale connection attempts and GATT
+  work, preserve access errors and allow notification retries after failure
+  or service changes.
+- On Linux, keep L2CAP connection and I/O nonblocking, bound stalled retries,
+  and handle socket errors and small packet buffers. Track adapter and device
+  removal, cancel pending connections and reject stale GATT operations.
 - Refresh the BLE explorer when the GATT database changes. Ignore late results
   after switching devices, disconnecting or restarting notifications.
 

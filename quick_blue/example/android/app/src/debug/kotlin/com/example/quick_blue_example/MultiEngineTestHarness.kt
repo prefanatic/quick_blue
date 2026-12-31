@@ -86,12 +86,7 @@ internal class MultiEngineTestHarness(private val context: Context) : EngineTest
         channel.invokeMethod(
             method,
             call.argument<Any>("arguments"),
-            object : MethodChannel.Result {
-                override fun success(value: Any?) = result.success(value)
-                override fun error(code: String, message: String?, details: Any?) =
-                    result.error(code, message, details)
-                override fun notImplemented() = result.notImplemented()
-            },
+            result,
         )
     }
 

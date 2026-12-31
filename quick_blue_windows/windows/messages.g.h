@@ -453,14 +453,16 @@ class QuickBlueApi {
   QuickBlueApi(const QuickBlueApi&) = delete;
   QuickBlueApi& operator=(const QuickBlueApi&) = delete;
   virtual ~QuickBlueApi() {}
-  virtual ErrorOr<bool> IsBluetoothAvailable() = 0;
+  virtual void IsBluetoothAvailable(std::function<void(ErrorOr<bool> reply)> result) = 0;
   virtual std::optional<FlutterError> StartScan(
     const ::flutter::EncodableList* service_uuids,
     const ::flutter::EncodableMap* manufacturer_data,
     const int64_t* rssi,
     const PlatformWindowsScanOptions* options) = 0;
   virtual std::optional<FlutterError> StopScan() = 0;
-  virtual ErrorOr<::flutter::EncodableList> ConnectedDeviceIds(const ::flutter::EncodableList& service_uuids) = 0;
+  virtual void ConnectedDeviceIds(
+    const ::flutter::EncodableList& service_uuids,
+    std::function<void(ErrorOr<::flutter::EncodableList> reply)> result) = 0;
   virtual std::optional<FlutterError> Connect(const std::string& device_id) = 0;
   virtual std::optional<FlutterError> Disconnect(const std::string& device_id) = 0;
   virtual void DiscoverServices(
@@ -476,7 +478,7 @@ class QuickBlueApi {
     const std::string& device_id,
     const std::string& service,
     const std::string& characteristic,
-    std::function<void(std::optional<FlutterError> reply)> result) = 0;
+    std::function<void(ErrorOr<std::vector<uint8_t>> reply)> result) = 0;
   virtual void WriteValue(
     const std::string& device_id,
     const std::string& service,
