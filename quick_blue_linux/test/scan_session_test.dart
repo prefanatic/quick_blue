@@ -103,6 +103,7 @@ void main() {
       });
       expect(result.serviceUuids, ['0000180d-0000-1000-8000-00805f9b34fb']);
       expect(result.manufacturerData, [9, 8]);
+      expect(device.manufacturerReads, 1);
       expect(result.name, 'alias');
       expect(result.rssi, -60);
     },
@@ -260,6 +261,46 @@ void main() {
         throwsArgumentError,
       );
       expect(adapter.calls, isEmpty);
+    },
+  );
+
+  test(
+    'manufacturer decoding is lazy and scoped to one active update',
+    () async {
+      final bytes = [1, 2];
+      device.manufacturerData = {
+        const BlueZManufacturerId(2): [3],
+        const BlueZManufacturerId(1): bytes,
+      };
+      device.rssi = -80;
+      await platform.startScan(
+        scanFilter: ScanFilter(
+          rssi: -60,
+          manufacturerData: {
+            1: Uint8List.fromList([1]),
+            2: Uint8List(0),
+          },
+        ),
+      );
+      await listen();
+      expect(device.manufacturerReads, 0);
+      expect(results, isEmpty);
+
+      device.rssi = -60;
+      await change('RSSI');
+      expect(device.manufacturerReads, 1);
+      bytes.first = 8;
+      await change('ManufacturerData');
+      expect(device.manufacturerReads, 2);
+      expect(results.single.manufacturerDataHead, [1, 2]);
+      expect(results.single.manufacturerData, [1, 2, 3]);
+
+      client.removed.add(device);
+      await pumpEventQueue();
+      bytes.first = 1;
+      await change('ManufacturerData');
+      expect(device.manufacturerReads, 2);
+      expect(results, hasLength(1));
     },
   );
 

@@ -4,7 +4,7 @@ title: "Scan results and filters"
 description: "Own scanning through subscriptions and select portable or native scan controls."
 tags: ["scan", "filters"]
 
-sources: [{"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/scan_lifecycle.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/models.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/quick_blue_platform_scan_test.dart"}, {"id": "source4", "resource": "../quick_blue_linux/lib/quick_blue_linux.dart"}, {"id": "matcher", "resource": "../quick_blue_platform_interface/lib/src/scan_filter.dart"}, {"id": "benchmark", "resource": "../quick_blue_platform_interface/benchmark/scan_service_data.dart"}]
+sources: [{"id": "source1", "resource": "../quick_blue_platform_interface/lib/src/scan_lifecycle.dart"}, {"id": "source2", "resource": "../quick_blue_platform_interface/lib/models.dart"}, {"id": "source3", "resource": "../quick_blue_platform_interface/test/quick_blue_platform_scan_test.dart"}, {"id": "source4", "resource": "../quick_blue_linux/lib/quick_blue_linux.dart"}, {"id": "matcher", "resource": "../quick_blue_platform_interface/lib/src/scan_filter.dart"}, {"id": "benchmark", "resource": "../quick_blue_platform_interface/benchmark/scan_service_data.dart"}, {"id": "manufacturer", "resource": "../quick_blue_linux/benchmark/manufacturer_scan.dart"}, {"id": "session", "resource": "../quick_blue_linux/lib/src/scan_session.dart"}]
 ---
 
 # Scan results and filters
@@ -130,3 +130,16 @@ To measure filtering and result delivery on synthetic updates, compile
 `dart compile exe quick_blue_linux/benchmark/rejected_scan.dart -o /tmp/rejected-scan`
 from the workspace root and run `/tmp/rejected-scan`. The benchmark counts UUID
 list reads and excludes D-Bus decoding and radio traffic.
+
+Linux checks RSSI, pathloss and pattern before manufacturer prefixes. Each
+update that needs manufacturer bytes decodes them once and uses that same
+snapshot for matching and result construction.[^session] To compare CPU time
+and decoder calls across RSSI pass rates, run
+`dart compile exe quick_blue_linux/benchmark/manufacturer_scan.dart -o /tmp/manufacturer-scan`
+from the workspace root, then run `/tmp/manufacturer-scan`. This uses BlueZ's
+Dart decoder with a synthetic D-Bus property cache. It excludes live bus traffic
+and native discovery filtering, which can reduce the number of weak updates
+that reach Dart.[^manufacturer]
+
+[^session]: Linux scan filtering and result assembly.
+[^manufacturer]: Linux manufacturer scan benchmark.
