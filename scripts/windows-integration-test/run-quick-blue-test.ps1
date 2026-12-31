@@ -194,35 +194,6 @@ function Copy-CheckoutToNtfs([string] $source) {
   return $workTree
 }
 
-function Test-PubGetNeeded([string] $workTree) {
-  $packageConfig = Join-Path $workTree '.dart_tool\package_config.json'
-  if (-not (Test-Path $packageConfig)) {
-    return $true
-  }
-
-  $packageConfigTime = (Get-Item $packageConfig).LastWriteTimeUtc
-  $pubspecs = @(
-    'pubspec.yaml',
-    'quick_blue\pubspec.yaml',
-    'quick_blue\example\pubspec.yaml',
-    'quick_blue_darwin\pubspec.yaml',
-    'quick_blue_linux\pubspec.yaml',
-    'quick_blue_platform_interface\pubspec.yaml',
-    'quick_blue_windows\pubspec.yaml'
-  ) |
-    ForEach-Object { Join-Path $workTree $_ } |
-    Where-Object { Test-Path $_ } |
-    ForEach-Object { Get-Item $_ }
-
-  foreach ($pubspec in $pubspecs) {
-    if ($pubspec.LastWriteTimeUtc -gt $packageConfigTime) {
-      return $true
-    }
-  }
-
-  return $false
-}
-
 try {
   Set-Status 'starting'
 
@@ -241,11 +212,8 @@ try {
   $exampleDir = Join-Path $workTree 'quick_blue\example'
 
   Set-Location $exampleDir
-  if (Test-PubGetNeeded $workTree) {
-    Invoke-Native 'flutter' -Arguments @('pub', 'get')
-  } else {
-    Write-Host 'Skipping flutter pub get; package_config.json is newer than pubspec files.'
-  }
+  # The cached checkout may have changed any workspace member or override.
+  Invoke-Native 'flutter' -Arguments @('pub', 'get')
 
   $flutterArgs = @(
     'test',

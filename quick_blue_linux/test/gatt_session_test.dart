@@ -171,6 +171,81 @@ void main() {
     },
   );
 
+  test(
+    'cold lookup selects the first exact UUID and reports dashed IDs',
+    () async {
+      final other = _Characteristic(uuid: '2a18');
+      final duplicate = _Characteristic()..readData = [9];
+      addTearDown(other.properties.close);
+      addTearDown(duplicate.properties.close);
+      f.device.gattServices = [
+        _Service([other, f.characteristic, duplicate]),
+      ];
+      final value = await f.session.readCharacteristicValue(
+        f.device.address,
+        '0000180F',
+        '00002A19-0000-1000-8000-00805F9B34FB',
+      );
+      expect(value, [1, 2]);
+      expect(other.reads, 0);
+      expect(duplicate.reads, 0);
+      expect(f.values.single.$2, '0000180f-0000-1000-8000-00805f9b34fb');
+      expect(f.values.single.$3, '00002a19-0000-1000-8000-00805f9b34fb');
+    },
+  );
+
+  test(
+    'invalid UUIDs retain length validation and lookup error order',
+    () async {
+      for (final (service, id) in [
+        ('+000180F', '2A19'),
+        ('oops', 'oops'),
+        ('180f', '+0002A19'),
+        ('180f', 'oops'),
+      ]) {
+        await expectLater(
+          f.session.readCharacteristicValue(f.device.address, service, id),
+          throwsA(
+            isA<QuickBlueException>()
+                .having((e) => e.code, 'code', QuickBlueErrorCode.notFound)
+                .having((e) => e.serviceId, 'service', service)
+                .having(
+                  (e) => e.characteristicId,
+                  'characteristic',
+                  service == '180f' ? id : null,
+                ),
+          ),
+        );
+      }
+      await expectLater(
+        f.session.readCharacteristicValue(f.device.address, 'oops', '123'),
+        throwsArgumentError,
+      );
+      expect(f.characteristic.reads, 0);
+    },
+  );
+
+  test('clear while a cold read awaits services prevents native IO', () async {
+    f.device.servicesResolved = false;
+    final pending = expectLater(
+      f.read(),
+      throwsA(
+        isA<QuickBlueException>().having(
+          (e) => e.code,
+          'code',
+          QuickBlueErrorCode.cancelled,
+        ),
+      ),
+    );
+    await pumpEventQueue();
+    expect(f.device.properties.hasListener, isTrue);
+    await f.session.clearDevice(f.device.address);
+    await pending;
+    expect(f.characteristic.reads, 0);
+    f.device.servicesResolved = true;
+    expect(await f.read(), [1, 2]);
+  });
+
   test('UUID aliases reuse resolution until explicitly cleared', () async {
     await f.read();
     final replacement = _Characteristic()..readData = [7];
@@ -524,6 +599,83 @@ void main() {
     },
   );
 
+  test('clearing a device only evicts its own resolved targets', () async {
+    // Device IDs are opaque cache keys, including separator-like characters.
+    final peer = _Device('${f.device.address}|peer');
+    final other = _Characteristic()..readData = [2];
+    final replacement = _Characteristic()..readData = [3];
+    addTearDown(peer.properties.close);
+    addTearDown(other.properties.close);
+    addTearDown(replacement.properties.close);
+    peer.gattServices = [
+      _Service([other]),
+    ];
+    final devices = {f.device.address: f.device, peer.address: peer};
+    final session = LinuxGattSession(
+      getDevice: (id) => devices[id]!,
+      ensureConnected: (_) async {},
+      handleServiceDiscovered: (_, _, _) {},
+      onServiceDiscoveryComplete: (_) {},
+      handleCharacteristicValueChanged: (_, _, _, _) {},
+      handleGattServicesChanged: (_) {},
+      logger: Logger('CacheTest'),
+    );
+    addTearDown(() => session.clearDevice(peer.address));
+    addTearDown(() => session.clearDevice(f.device.address));
+    Future<Uint8List> read(_Device device) =>
+        session.readCharacteristicValue(device.address, '180f', '2a19');
+
+    expect(await read(f.device), [1, 2]);
+    expect(await read(peer), [2]);
+    f.device.gattServices = [
+      _Service([replacement]),
+    ];
+    peer.gattServices = [];
+    await session.clearDevice(f.device.address);
+    expect(await read(f.device), [3]);
+    expect(
+      await session.readCharacteristicValue(
+        peer.address,
+        '0000180F-0000-1000-8000-00805F9B34FB',
+        '2A19',
+      ),
+      [2],
+    );
+    expect(other.reads, 2);
+
+    session.clearResolvedCharacteristics(peer.address);
+    await expectLater(
+      read(peer),
+      throwsA(
+        isA<QuickBlueException>().having(
+          (error) => error.code,
+          'code',
+          QuickBlueErrorCode.notFound,
+        ),
+      ),
+    );
+  });
+
+  test('malformed UUIDs cannot reuse or replace a cached target', () async {
+    await f.read();
+    f.device.gattServices = [];
+    for (final (service, characteristic) in [
+      ('bad', '2a19'),
+      ('180f', 'bad'),
+    ]) {
+      await expectLater(
+        f.session.readCharacteristicValue(
+          f.device.address,
+          service,
+          characteristic,
+        ),
+        throwsArgumentError,
+      );
+    }
+    expect(await f.read(), [1, 2]);
+    expect(f.characteristic.reads, 2);
+  });
+
   test('ServicesResolved=false invalidates characteristic cache', () async {
     f.session.watchDevice(f.device);
     await f.read();
@@ -695,10 +847,12 @@ class _Fixture {
 }
 
 class _Device implements BlueZDevice {
+  _Device([this.address = 'AA:BB:CC:DD:EE:FF']);
+
   @override
   BlueZAdapter get adapter => adapter_fake.Adapter('02:00:00:00:00:00');
   @override
-  final address = 'AA:BB:CC:DD:EE:FF';
+  final String address;
   @override
   bool connected = true;
   @override

@@ -105,7 +105,6 @@ jobs:
               - '**/*.properties'
               - '**/*.xml'
               - '**/*.podspec'
-              - '**/Package.swift'
               - '**/CMakeLists.txt'
             android:
               - 'quick_blue_core/**'
@@ -229,18 +228,7 @@ jobs:
 
           flutter pub get
 
-          (cd quick_blue && dart run pigeon --input pigeons/messages.dart)
-          (cd quick_blue_darwin && dart run pigeon --input pigeons/messages.dart)
-          (cd quick_blue_windows && dart run pigeon --input pigeons/messages.dart)
-
-          git diff --exit-code -- \
-            quick_blue/lib/src/messages.g.dart \
-            quick_blue/android/src/main/kotlin/com/example/quick_blue/Messages.g.kt \
-            quick_blue_darwin/lib/src/messages.g.dart \
-            quick_blue_darwin/darwin/quick_blue_darwin/Sources/quick_blue_darwin/Messages.g.swift \
-            quick_blue_windows/lib/src/messages.g.dart \
-            quick_blue_windows/windows/messages.g.cpp \
-            quick_blue_windows/windows/messages.g.h
+          bash scripts/check-pigeon.sh
 
   package-metadata:
     name: Package metadata
@@ -370,6 +358,11 @@ jobs:
           mkdir -p .dart_tool/standalone-sdk
           curl -fL https://storage.googleapis.com/dart-archive/channels/stable/release/3.13.5/sdk/dartsdk-linux-x64-release.zip -o .dart_tool/standalone-sdk/sdk.zip
           unzip -q .dart_tool/standalone-sdk/sdk.zip -d .dart_tool/standalone-sdk
+      - name: Install manifest parser
+        run: |
+          python3 -m venv .dart_tool/manifest-env
+          .dart_tool/manifest-env/bin/pip install 'PyYAML>=6.0.2,<7'
+          echo "$PWD/.dart_tool/manifest-env/bin" >> "$GITHUB_PATH"
       - name: Check fresh-cache external standalone consumer and packages
         run: python3 scripts/check-headless-consumer.py --dart .dart_tool/standalone-sdk/dart-sdk/bin/dart
 

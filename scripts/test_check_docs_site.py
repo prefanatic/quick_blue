@@ -16,7 +16,6 @@ class CheckDocsSiteTest(unittest.TestCase):
         self.config()
         self.write("docs/index.md", "# Home\n")
         self.write("docs/concept.md", "# Concept\n")
-        self.write("site/index.html", '<a href="concept/#topic">Concept</a>')
         self.write("site/concept/index.html", '<h1 id="topic">Topic</h1><a href="/quick_blue/#home">Home</a>')
         self.write("site/index.html", '<h1 id="home">Home</h1><a href="concept/#topic">Concept</a>')
         self.write("site/assets/search.js", "// search fixture\n")
