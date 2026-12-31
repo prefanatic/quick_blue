@@ -691,6 +691,29 @@ void main() {
     expect(await f.read(), [8]);
   });
 
+  test('resolution only reads services with a discovery to compare', () async {
+    f.device.servicesResolved = false;
+    f.session.watchDevice(f.device);
+    f.device.servicesResolved = true;
+    f.session.servicesResolvedChanged(f.device);
+    expect(f.device.serviceReads, 0);
+    expect(f.changes, isEmpty);
+
+    await f.session.discoverServices(f.device);
+    f.device.serviceReads = 0;
+    f.session.servicesResolvedChanged(f.device);
+    expect(f.device.serviceReads, 1);
+    expect(f.changes, isEmpty);
+
+    await f.session.clearDevice(f.device.address);
+    f.device.gattServices = [];
+    f.session.watchDevice(f.device);
+    f.device.serviceReads = 0;
+    f.session.servicesResolvedChanged(f.device);
+    expect(f.device.serviceReads, 0);
+    expect(f.changes, isEmpty);
+  });
+
   test('fingerprints ignore ordering but detect database changes', () async {
     final other = _Characteristic(uuid: '2A00');
     addTearDown(other.properties.close);
@@ -857,8 +880,16 @@ class _Device implements BlueZDevice {
   bool connected = true;
   @override
   bool servicesResolved = true;
+  int serviceReads = 0;
+  List<BlueZGattService> _services = [];
   @override
-  List<BlueZGattService> gattServices = [];
+  List<BlueZGattService> get gattServices {
+    serviceReads++;
+    return _services;
+  }
+
+  set gattServices(List<BlueZGattService> value) => _services = value;
+
   final properties = StreamController<List<String>>.broadcast();
   @override
   Stream<List<String>> get propertiesChanged => properties.stream;
