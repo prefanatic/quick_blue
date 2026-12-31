@@ -108,6 +108,15 @@ The Swift harness verifies that a nil channel with an open error delivers the
 failure to Dart and permits cleanup. Fake-messenger tests cover the Dart
 lifecycle. Physical Apple L2CAP behavior remains unverified.[^source6][^regressions][^native]
 
+## Linux write buffering
+
+Linux keeps a Dart copy of each queued frame. With a negotiated transmit MTU,
+the native send buffer holds at most one chunk. A delayed retry releases that
+buffer and resumes at the first unsent byte. Without a known MTU, Linux still
+offers the entire unsent remainder in one call.[^source4]
+
+[^source4]: Linux channel write queue and native buffer ownership.
+
 ## Linux gotcha
 
 Linux reports `supportsL2capSockets: true` unconditionally; it does not probe
@@ -116,7 +125,16 @@ library. Missing libraries fail when opening the socket, not during the capabili
 query.[^source3]
 
 Linux opens sockets in nonblocking mode and waits up to 15 seconds for a
-pending connection. Receive polling yields after 64 reads. The channel reports
+pending connection. Receive polling yields after 64 reads. If the last read
+returned data, a zero-delay timer continues the burst. A 20 ms poll starts
+at most 16 batches (1,024 reads), including continuations. The periodic
+timer skips a pending continuation and closing the socket cancels it.
+Interrupted final reads and EAGAIN wait for the next poll. With no listeners
+or any paused subscription, the socket falls back to one batch per poll.
+This keeps EOF and error detection active. A paused subscriber still buffers
+events and limits the rate for its peers. Cancel unused subscriptions and
+close the socket when finished. Async callbacks that do not pause their
+subscription cannot signal backpressure. The channel reports
 an error and closes after eight consecutive interrupted receives or eight
 unsuccessful send attempts involving interruptions, first-chunk EINVAL or
 zero-byte writes. EAGAIN still defers the write until a later poll.

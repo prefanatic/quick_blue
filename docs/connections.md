@@ -57,7 +57,15 @@ does not provide a portable reset for MTU negotiation.
 | Same-kind pending connect/disconnect | Callers share outstanding work with independent deadlines |
 | Different devices | May connect concurrently |
 
-Service discoveries coalesce; disconnect cancels pending discovery. Android
+Service discoveries for one device coalesce. Disconnect cancels pending
+discovery for that device. Each pending operation owns its own event queue,
+so other devices' results do not pass through that queue. Public service and
+completion streams still broadcast callbacks even when no discovery is pending.
+The [discovery benchmark](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_platform_interface/benchmark/service_discovery.dart)
+measures local callback processing with synthetic simultaneous discoveries.
+It does not measure Bluetooth radio performance or physical device capacity.
+
+Android
 additionally bounds final-client teardown and ignores retired-GATT callbacks;
 this disconnect reconciliation guarantee is Android-specific.[^source4]
 Linux clear cancels its pending discovery waiter and prevents old resolution

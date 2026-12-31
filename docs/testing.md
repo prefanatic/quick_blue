@@ -376,6 +376,11 @@ The `Libc`/`LibBluetooth` wrappers supply scripted calls. The counting
 allocator delegates to real zeroed allocations; fd counts describe fake ownership,
 not kernel descriptors.
 
+The `native write staging` cases count requested native bytes after open for a
+16 KiB write with a 256-byte MTU, both uninterrupted and with 63 scripted
+EAGAIN stalls. They check exact bytes and send counts. These counts exclude
+the Dart queue and do not measure RSS or Bluetooth throughput.
+
 The [parent watchdog](https://github.com/prefanatic/quick_blue/blob/master/quick_blue_linux/test/l2cap_harness_test.dart) launches
 separate Dart processes for persistent first-chunk EINVAL, send/recv EINTR,
 always-readable receive and zero-byte send. It waits at most 60 seconds for compilation and the
@@ -398,8 +403,20 @@ For a safely bounded single reproduction:
 
 The watchdog requires one close and no remaining fake fds or allocations.
 Persistent send errors, zero-byte sends and interrupted receives must report
-one failure. An always-readable channel must deliver more than one poll's
-worth of packets and let a timer close the channel without an error.
+one failure. An always-readable channel must deliver more than one 64-read
+batch and let a timer close the channel without an error. The channel tests
+also verify that a burst yields between batches, stops scheduling after 15
+continuations and cancels queued work on close.
+
+From `quick_blue_linux`, run `dart compile exe benchmark/l2cap_receive.dart
+-o /tmp/l2cap-receive` and then `/tmp/l2cap-receive` to measure time from open
+to EOF including the initial poll. For continuous reads and interruptions,
+compile `benchmark/l2cap_pressure.dart` the same way on Linux. Compare call counts
+and timer ticks over 500 ms, excluding the first run per scenario.
+Compile `benchmark/l2cap_consumers.dart` the same way to measure how many
+scripted packets remain undelivered after 500 ms with paused and active
+listeners. The slow consumer pauses for 30 ms after every 64 packets.
+
 These tests and the example build verify scripted control flow and compilation.
 A working peripheral, real socket behavior and MTU negotiation need device tests.
 

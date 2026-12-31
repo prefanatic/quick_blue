@@ -9,6 +9,7 @@ import 'package:quick_blue_linux/src/native_libraries.dart';
 /// Real zeroed allocations, with exact ownership accounting; no fake pointers.
 class CountingAllocator implements ffi.Allocator {
   int allocations = 0;
+  int allocatedBytes = 0;
   int frees = 0;
   final Set<int> live = {};
   @override
@@ -18,6 +19,7 @@ class CountingAllocator implements ffi.Allocator {
   }) {
     final pointer = calloc.allocate<T>(byteCount, alignment: alignment);
     allocations++;
+    allocatedBytes += byteCount;
     if (!live.add(pointer.address)) throw StateError('Allocation already live');
     return pointer;
   }

@@ -66,8 +66,8 @@ class LinuxGattSession {
 
   final Map<String, bool> _servicesResolvedStates = <String, bool>{};
   final Map<String, String> _gattFingerprints = <String, String>{};
-  final Map<String, _ResolvedCharacteristic> _resolvedCharacteristics =
-      <String, _ResolvedCharacteristic>{};
+  final _resolvedCharacteristics =
+      <String, Map<(String, String), _ResolvedCharacteristic>>{};
 
   void watchDevice(BlueZDevice device) {
     _servicesResolvedStates[device.address] = device.servicesResolved;
@@ -444,8 +444,8 @@ class LinuxGattSession {
 
     final canonicalService = canonicalizeUuid(serviceId);
     final canonicalCharacteristic = canonicalizeUuid(characteristicId);
-    final key = '$deviceId|$canonicalService|$canonicalCharacteristic';
-    final cached = _resolvedCharacteristics[key];
+    final key = (canonicalService, canonicalCharacteristic);
+    final cached = _resolvedCharacteristics[deviceId]?[key];
     if (cached != null) {
       return cached;
     }
@@ -486,7 +486,7 @@ class LinuxGattSession {
       characteristicId: formatUuid(characteristic.uuid),
       characteristic: characteristic,
     );
-    _resolvedCharacteristics[key] = resolved;
+    (_resolvedCharacteristics[deviceId] ??= {})[key] = resolved;
     return resolved;
   }
 
@@ -509,9 +509,7 @@ class LinuxGattSession {
   }
 
   void clearResolvedCharacteristics(String deviceId) {
-    _resolvedCharacteristics.removeWhere(
-      (key, _) => key.startsWith('$deviceId|'),
-    );
+    _resolvedCharacteristics.remove(deviceId);
   }
 
   Future<void> clearNotificationSubscriptions(String deviceId) async {
