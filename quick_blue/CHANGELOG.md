@@ -13,6 +13,8 @@
   requests from initiating security recovery.
 - Route connection events to waiting operations by device.
 
+- Skip notification cleanup when a disconnected device has no listeners
+  or pending notification operations.
 - Validate requested notification modes on web even for active subscriptions.
   Limit browser hardware write approval to one selection and its unchanged
   profile. Fix example scan, device switching and controls, smoke-test

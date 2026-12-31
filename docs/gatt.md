@@ -108,6 +108,8 @@ await notifications.cancel();
 ```
 
 Concurrent listeners share native setup. The final listener requests its release.
+Devices without notification listeners or pending setup or release skip the
+shared notification table scan on disconnect.[^routing]
 A reported disconnect ends the device's notification streams. After reconnecting,
 subscribe again. A late setup completion or cancellation from the old connection
 cannot acquire or disable the new subscription's claim in Dart.[^settlement]

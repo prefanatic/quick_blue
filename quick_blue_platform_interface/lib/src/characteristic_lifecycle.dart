@@ -53,12 +53,15 @@ class CharacteristicLifecycleCoordinator {
   final _disconnectHandlers = <String, Set<Future<void> Function()>>{};
 
   void handleDisconnected(String deviceId) {
+    // Every notification listener registers before setup and remains registered
+    // through release. Without one, this device has no claims or queues to drop.
+    final handlers = _disconnectHandlers.remove(deviceId);
+    if (handlers == null) return;
+
     // Native teardown already released these claims. Old setup and cancellation
     // callbacks must never acquire or disable a replacement connection's claim.
     _activeNotifications.removeWhere((key, _) => key.deviceId == deviceId);
     _notificationLifecycles.removeWhere((key, _) => key.deviceId == deviceId);
-    final handlers = _disconnectHandlers.remove(deviceId);
-    if (handlers == null) return;
     for (final retire in handlers) {
       retire().catchError(Zone.current.handleUncaughtError);
     }

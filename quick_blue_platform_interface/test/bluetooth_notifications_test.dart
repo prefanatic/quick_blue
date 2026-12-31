@@ -7,6 +7,48 @@ import 'test_support/fake_quick_blue_platform.dart';
 
 void main() {
   test(
+    'disconnect during pending release leaves replacement independent',
+    () async {
+      final release = Completer<void>();
+      final platform = FakeQuickBluePlatform(
+        setNotifiableCompletions: [Completer<void>()..complete(), release],
+      );
+      addTearDown(platform.dispose);
+      final device = platform.device('device-a');
+      final characteristic = device.characteristic('180f', '2a19');
+      final old = characteristic.notifications().listen((_) {});
+      await pumpEventQueue();
+      final cancelling = old.cancel();
+      await pumpEventQueue();
+      expect(platform.calls.last, 'setNotifiable device-a 180f 2a19 disabled');
+      await device.disconnect();
+      await device.connect();
+      final fresh = characteristic.notifications().listen((_) {});
+      addTearDown(fresh.cancel);
+      await pumpEventQueue();
+      expect(
+        platform.calls.last,
+        'setNotifiable device-a 180f 2a19 notification',
+      );
+      release.complete();
+      await cancelling;
+      await platform.device('other').disconnect();
+      final peer = characteristic.notifications().listen((_) {});
+      addTearDown(peer.cancel);
+      await pumpEventQueue();
+      await fresh.cancel();
+      await peer.cancel();
+      expect(platform.calls.where((call) => call.startsWith('setNotifiable')), [
+        'setNotifiable device-a 180f 2a19 notification',
+        'setNotifiable device-a 180f 2a19 disabled',
+        'setNotifiable device-a 180f 2a19 notification',
+        'setNotifiable device-a 180f 2a19 disabled',
+      ]);
+    },
+    timeout: const Timeout(Duration(seconds: 3)),
+  );
+
+  test(
     'late authentication failure cannot pair a replacement connection',
     () async {
       final gate = Completer<void>();
