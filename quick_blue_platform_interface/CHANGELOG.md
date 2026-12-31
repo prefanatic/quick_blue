@@ -9,6 +9,7 @@
 
 - Cache UUID hashes for repeated GATT lookups within each discovery snapshot.
 
+- Bound the UUID cache used by characteristic streams.
 - Keep the internal `BluetoothGatt` fixture constructor compatible with callers
   that do not provide snapshot invalidation.
 - Add `BluetoothReconnectionPolicy` and subscription-owned managed connection

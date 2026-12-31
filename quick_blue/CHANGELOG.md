@@ -24,6 +24,7 @@
   numeric IDs, noncanonical device UUIDs and multiple manufacturer filters.
   Allow AccessorySetupKit retry after invalidation.
 
+- Bound the UUID cache used by characteristic streams.
 - Close notification streams on disconnect, release unused value routes and
   retry timers, and allow recovery after synchronous connection errors.
   Clarify ambiguous characteristic errors.
