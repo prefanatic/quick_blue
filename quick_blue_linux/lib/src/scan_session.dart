@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:bluez/bluez.dart';
-import 'package:collection/collection.dart';
 import 'package:logging/logging.dart';
 import 'package:quick_blue_platform_interface/quick_blue_platform_interface.dart';
 
@@ -136,8 +135,19 @@ class LinuxScanSession {
     if (!_isScanning) {
       return;
     }
-    if (!_matchesScanFilter(device)) {
+    if (!_matchesDeviceFilter(device)) {
       return;
+    }
+
+    // BlueZ rebuilds this map on every read. Share it within this event only.
+    Map<BlueZManufacturerId, List<int>>? advertised;
+    final prefixes = _activeScanManufacturerData;
+    if (prefixes != null && prefixes.isNotEmpty) {
+      advertised = device.manufacturerData;
+      for (final entry in prefixes.entries) {
+        final bytes = advertised[BlueZManufacturerId(entry.key)];
+        if (bytes == null || !_startsWith(bytes, entry.value)) return;
+      }
     }
 
     final serviceData = device.serviceData.map(
@@ -147,7 +157,8 @@ class LinuxScanSession {
       return;
     }
 
-    final manufacturerData = device.advertisedManufacturerData;
+    final manufacturerData =
+        (advertised ?? device.manufacturerData).advertisedManufacturerData;
     final result = BlueScanResult(
       deviceId: device.address,
       name: device.alias.isEmpty ? device.name : device.alias,
@@ -220,25 +231,10 @@ class LinuxScanSession {
     return filters.contains;
   }
 
-  bool _matchesScanFilter(BlueZDevice device) {
+  bool _matchesDeviceFilter(BlueZDevice device) {
     final matches = _matchesServiceUuid;
     if (matches != null && !device.uuids.any(matches)) {
       return false;
-    }
-
-    final manufacturerData = _activeScanManufacturerData;
-    if (manufacturerData != null && manufacturerData.isNotEmpty) {
-      for (final entry in manufacturerData.entries) {
-        final advertisedData = device.manufacturerData.entries
-            .firstWhereOrNull(
-              (advertisedEntry) => advertisedEntry.key.id == entry.key,
-            )
-            ?.value;
-        if (advertisedData == null ||
-            !_startsWith(advertisedData, entry.value)) {
-          return false;
-        }
-      }
     }
 
     final scanOptions = _activeScanOptions;
@@ -295,14 +291,13 @@ extension _LinuxScanTransportExtension on LinuxScanTransport {
   }
 }
 
-extension _BlueZDeviceExtension on BlueZDevice {
+extension _ManufacturerPayload on Map<BlueZManufacturerId, List<int>> {
   _BlueZManufacturerData get advertisedManufacturerData {
-    if (manufacturerData.isEmpty) {
+    if (isEmpty) {
       return _BlueZManufacturerData(head: Uint8List(0), payload: Uint8List(0));
     }
 
-    final sorted = manufacturerData.entries.toList()
-      ..sort((a, b) => a.key.id - b.key.id);
+    final sorted = entries.toList()..sort((a, b) => a.key.id - b.key.id);
     final payloadLength = sorted.fold<int>(
       0,
       (length, entry) => length + entry.value.length,

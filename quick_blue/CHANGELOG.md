@@ -1,5 +1,6 @@
 ## Unreleased
 
+- Decode Linux manufacturer data at most once per scan update and skip it for weak signals below the RSSI threshold.
 - Skip the Linux GATT service list traversal on resolution before discovery.
 
 - Drain Android L2CAP writes on local close with a 15-second deadline.
