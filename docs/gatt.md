@@ -181,7 +181,17 @@ a further getter during overlap.[^retained]
 Routing normally matches device, service and characteristic. Legacy events with
 an empty service ID match that device and characteristic across service-scoped
 streams for compatibility; they do not establish which service produced the
-value. The old/fresh overlap tests cover both event shapes.[^routing][^retained]
+value. The router groups streams by device and characteristic so a legacy event
+only visits services registered for that pair. It notifies an exact empty-service
+stream first, followed by the other matching services in registration order.
+Cancelling the last scoped listener leaves global callbacks and broadcast events
+active. The old/fresh overlap tests cover both event shapes.[^routing][^retained]
+
+To measure Dart routing locally, compile
+`quick_blue_platform_interface/benchmark/legacy_value_routing.dart` with
+`dart compile exe`. Run the executable without arguments for elapsed time or
+with `--cpu` on Linux for process CPU time. Add `--idle` to exercise events
+without listeners. These synthetic calls exclude native transport latency.
 
 Raw stream listening, cancellation and re-listening do not enable or disable
 native notifications. Use `setNotifiable(...)` explicitly, or prefer
