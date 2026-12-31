@@ -1,6 +1,5 @@
 ## Unreleased
 
-- Skip unrelated device listeners when dispatching connection and discovery events.
 - Skip the Linux GATT service list traversal on resolution before discovery.
 
 - Drain Android L2CAP writes on local close with a 15-second deadline.
@@ -12,6 +11,7 @@
   serialize accessory session registration with invalidation.
 - Release completed reconnect waiters and prevent retired notification
   requests from initiating security recovery.
+- Skip unrelated device listeners when dispatching connection and discovery events.
 - Route connection events to waiting operations by device.
 
 - Validate requested notification modes on web even for active subscriptions.
