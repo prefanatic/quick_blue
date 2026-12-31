@@ -267,6 +267,13 @@ an empty list meaning the database changed, not that nothing changed. Serialize
 refresh work, await it, and surface failures instead of discarding an async
 listener future. See [capabilities](capabilities.md) for OS gates.
 
+On Linux, resolved BlueZ characteristic targets are cached per device and
+canonical service and characteristic UUID pair. Device cleanup or database
+invalidation drops only that device's targets. Notification ownership remains
+independent of the lookup cache. To measure local cleanup, compile
+`quick_blue_linux/benchmark/gatt_cache.dart` with `dart compile exe`. The
+benchmark uses fake BlueZ devices and excludes D-Bus and radio delays.
+
 [^source3]: GATT discovery, invalidation and chunked-write tests.
 [^source1]: GATT resolvers, including the opt-in snapshot-bound handle.
 [^source2]: Submission guards for reads, writes and notifications.
