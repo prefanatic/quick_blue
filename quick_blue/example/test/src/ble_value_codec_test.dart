@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:quick_blue_example/src/ble_smoke_profile.dart' show hexString;
 import 'package:quick_blue_example/src/ble_value_codec.dart';
 
 void main() {
@@ -20,12 +21,28 @@ void main() {
   });
 
   group('formatBleValue', () {
+    for (final size in [1, 20, 244, 256, 512, 65536]) {
+      test('formats and round-trips $size bytes from a view', () {
+        final data = Uint8List.fromList(
+          List.generate(size + 2, (i) => i % 256),
+        );
+        final view = Uint8List.sublistView(data, 1, size + 1);
+        final expected = view
+            .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+            .join(' ');
+        expect(formatBleValue(view), expected);
+        expect(hexString(view), expected);
+        expect(parseBleValue(expected), view);
+      });
+    }
+
     test('formats bytes as lowercase hex', () {
       expect(formatBleValue(Uint8List.fromList(<int>[1, 2, 255])), '01 02 ff');
     });
 
     test('formats empty values clearly', () {
       expect(formatBleValue(Uint8List(0)), '<empty>');
+      expect(hexString(Uint8List(0)), '');
     });
   });
 

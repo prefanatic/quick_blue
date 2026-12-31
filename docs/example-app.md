@@ -14,6 +14,22 @@ root `flutter pub get`. It provides scan controls, device selection, service
 inspection and characteristic interaction; its controller is a concrete lifecycle
 reference, not a requirement to copy its UI into your app.
 
+## Scan row updates
+
+The explorer keeps devices in first-seen order. Repeated advertisements update
+the stored result and the corresponding row. A device first scrolled into view
+uses its latest merged result. New devices, selected-device name changes and
+the scan countdown still refresh the page. Row listeners are created on demand
+and cleared on the next scan or controller shutdown.
+
+From `quick_blue/example`, run
+`flutter test benchmark/scan_rows_test.dart --reporter expanded` to compare
+visible and offscreen updates with 100 and 10,000 synthetic devices. Each case
+reports tile builds across 30 updates and median wall time per update including
+two widget pumps, after five warm-ups. This measures debug Flutter widget work
+with a fake platform. Release frame times and BLE throughput require separate
+device measurements.
+
 ## Explorer connection ownership
 
 Repeated starts share one explorer scan. Stopping or shutting down during startup
@@ -65,6 +81,14 @@ changing the current view. Tests in `explorer_gatt_epoch_test.dart` and
 `ble_gatt_session_test.dart` use simulated callbacks and cancellations. Native
 operations may still finish after the UI has moved on.
 See [database changes](gatt.md#database-changes-invalidate-snapshots).
+
+## Characteristic value previews
+
+The explorer and smoke reports format bytes as lowercase hex pairs separated
+by single spaces. An empty value displays as `<empty>` in the explorer and as
+an empty string in smoke reports. To measure formatting CPU on Linux, run
+`dart compile exe benchmark/hex.dart -o /tmp/hex` from `quick_blue/example`
+and run `/tmp/hex`. The benchmark excludes widget builds and Bluetooth I/O.
 
 ## Choose the right hardware test
 

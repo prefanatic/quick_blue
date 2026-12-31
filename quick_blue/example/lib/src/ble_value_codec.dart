@@ -30,7 +30,21 @@ String formatBleValue(Uint8List value) {
   if (value.isEmpty) {
     return '<empty>';
   }
-  return value.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join(' ');
+  return formatHexBytes(value);
+}
+
+/// Lowercase hex with one space between bytes and no trailing separator.
+String formatHexBytes(Uint8List value) {
+  if (value.isEmpty) return '';
+  const digits = '0123456789abcdef';
+  final output = Uint8List(value.length * 3);
+  var offset = 0;
+  for (final byte in value) {
+    output[offset++] = digits.codeUnitAt(byte >> 4);
+    output[offset++] = digits.codeUnitAt(byte & 15);
+    output[offset++] = 0x20;
+  }
+  return String.fromCharCodes(output, 0, offset - 1);
 }
 
 String? formatUtf8Preview(Uint8List value) {

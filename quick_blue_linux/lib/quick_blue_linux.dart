@@ -445,6 +445,8 @@ class QuickBlueLinux extends QuickBluePlatform {
     }
   }
 
+  static final _nonHexDigit = RegExp('[^0-9a-f]');
+
   @override
   Future<List<BluetoothDevice>> connectedDevices({
     List<String> serviceUuids = const <String>[],
@@ -454,17 +456,25 @@ class QuickBlueLinux extends QuickBluePlatform {
       if (_matchesAdapter(device)) _devices[device.address] = device;
     }
 
-    final canonicalServiceUuids = serviceUuids.map(canonicalizeUuid).toSet();
+    // Validate all lengths first. A non-hex filter of supported length
+    // cannot match any BlueZ UUID, even alongside valid filters.
+    final canonical = serviceUuids.map(canonicalizeUuid).toSet();
+    if (canonical.any(_nonHexDigit.hasMatch)) {
+      return List<BluetoothDevice>.empty();
+    }
+    final requested = [
+      for (final uuid in canonical)
+        BlueZUUID.fromString(canonicalToDashed(uuid)),
+    ];
     return _devices.values
         .where(_matchesAdapter)
         .where((device) => device.connected)
         .where(
           (device) =>
-              canonicalServiceUuids.isEmpty ||
-              device.uuids
-                  .map(bluezUuidToCanonical)
-                  .toSet()
-                  .containsAll(canonicalServiceUuids),
+              requested.isEmpty ||
+              (requested.length == 1
+                  ? device.uuids.contains(requested.single)
+                  : device.uuids.toSet().containsAll(requested)),
         )
         .map((device) => this.device(device.address))
         .toList(growable: false);

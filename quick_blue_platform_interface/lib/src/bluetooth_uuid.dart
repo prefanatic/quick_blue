@@ -1,3 +1,12 @@
+import 'dart:math';
+
+// Keep common UUID spellings hot without retaining every identifier seen
+// over the lifetime of the isolate. Hits need no bookkeeping.
+const _maxKeys = 1024;
+const _maxKeyLength = 64;
+final _slots = <String>[];
+// Avoid evicting every next lookup when cycling just over capacity.
+final _eviction = Random(0);
 final _bluetoothUuidKeys = <String, String>{};
 
 bool matchesBluetoothUuid(String left, String right) {
@@ -33,8 +42,18 @@ String? canonicalBluetoothUuid(String uuid) {
 }
 
 String bluetoothUuidKey(String uuid) {
-  return _bluetoothUuidKeys.putIfAbsent(
-    uuid,
-    () => canonicalBluetoothUuid(uuid) ?? uuid,
-  );
+  if (uuid.length > _maxKeyLength) {
+    return canonicalBluetoothUuid(uuid) ?? uuid;
+  }
+  final cached = _bluetoothUuidKeys[uuid];
+  if (cached != null) return cached;
+  final key = canonicalBluetoothUuid(uuid) ?? uuid;
+  if (_slots.length < _maxKeys) {
+    _slots.add(uuid);
+  } else {
+    final slot = _eviction.nextInt(_maxKeys);
+    _bluetoothUuidKeys.remove(_slots[slot]);
+    _slots[slot] = uuid;
+  }
+  return _bluetoothUuidKeys[uuid] = key;
 }

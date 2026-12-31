@@ -40,6 +40,19 @@ instances have the same service and characteristic UUIDs, specifying the
 service still leaves the result ambiguous.
 `hasCharacteristic(uuid, service: ...)` is available for presence checks.
 
+The first lookup scans the snapshot directly. Repeated lookups cache integer
+hashes of canonical UUIDs for the services and characteristics they inspect.
+Every hash hit still requires a UUID comparison. Resolution remains linear in
+the number of entries, with fewer string conversions. The cache lives only as
+long as the immutable snapshot. Invalidation still rejects new lookups.
+
+To measure local lookup costs, run `dart compile exe
+quick_blue_platform_interface/benchmark/gatt_lookup.dart -o /tmp/gatt-lookup`
+from the workspace root, then run `/tmp/gatt-lookup`. The benchmark includes
+snapshot construction and excludes radio traffic and service discovery.
+Run `/tmp/gatt-lookup --rss` to measure process memory growth while holding
+256 snapshots. This includes runtime heap slack.
+
 A native discovery failure rejects callers waiting for the snapshot, even if
 some services have already arrived. A retry starts a fresh discovery.
 
@@ -143,6 +156,13 @@ Bluetooth readiness or native/hardware notification delivery.[^routing][^settlem
 
 ## Raw value streams are reusable
 
+Use `device.characteristicValueStream` to observe all characteristics for one
+device. The default platform routes updates only to listeners for that device
+and to global listeners. Each stream receives events in order. The final
+cancellation removes the device stream's route, and listening again restores
+it without replaying missed events. A platform that overrides the global
+stream still supplies the source for device filtering.[^routing]
+
 `characteristic.valueStream` is a broadcast stream for raw value updates. Retain
 the returned stream if convenient. Dart registers a route only while there
 are listeners. After cancelling its final subscription, you
@@ -162,6 +182,14 @@ final resumed = values.listen((value) => print('resumed: ${value.length} bytes')
 await resumed.cancel();
 ```
 
+Dart caches up to 1,024 UUID spellings per isolate for characteristic
+routing. Spellings longer than 64 UTF-16 code units bypass the cache.
+Eviction can require a fresh normalization. Existing subscriptions still
+match the same UUIDs. To measure local retention, compile
+`quick_blue_platform_interface/benchmark/uuid_retention.dart` with
+`dart compile exe` on Linux and pass a distinct key count such as
+`50000` and an optional repeated working set size such as `64`.
+
 There is no cached-value replay guarantee, and getter results are not guaranteed
 to have stable object identity. A fresh getter obtained after cancellation works
 alongside the retained old stream: when both are listened to, both receive matching
@@ -174,7 +202,17 @@ a further getter during overlap.[^retained]
 Routing normally matches device, service and characteristic. Legacy events with
 an empty service ID match that device and characteristic across service-scoped
 streams for compatibility; they do not establish which service produced the
-value. The old/fresh overlap tests cover both event shapes.[^routing][^retained]
+value. The router groups streams by device and characteristic so a legacy event
+only visits services registered for that pair. It notifies an exact empty-service
+stream first, followed by the other matching services in registration order.
+Cancelling the last scoped listener leaves global callbacks and broadcast events
+active. The old/fresh overlap tests cover both event shapes.[^routing][^retained]
+
+To measure Dart routing locally, compile
+`quick_blue_platform_interface/benchmark/legacy_value_routing.dart` with
+`dart compile exe`. Run the executable without arguments for elapsed time or
+with `--cpu` on Linux for process CPU time. Add `--idle` to exercise events
+without listeners. These synthetic calls exclude native transport latency.
 
 Raw stream listening, cancellation and re-listening do not enable or disable
 native notifications. Use `setNotifiable(...)` explicitly, or prefer
@@ -235,6 +273,23 @@ The [native write tests](https://github.com/prefanatic/quick_blue/blob/master/qu
 use framework stubs to verify queue order, repeated buffer limits, completion,
 and cleanup. These tests do not prove hardware delivery or OTA completion.
 
+## Linux characteristic lookup cost
+
+For an uncached GATT operation, the Linux backend decodes each requested
+UUID once and compares it directly with BlueZ UUIDs. Cached operations
+continue to reuse the resolved target. To measure local processing on Linux
+with a simulated peripheral, run these commands from the workspace root
+after dependency setup.
+
+```sh
+dart compile exe quick_blue_linux/benchmark/cold_gatt.dart -o /tmp/cold-gatt
+/tmp/cold-gatt
+```
+
+The benchmark checks each returned byte and reports median process CPU
+time for sequential reads with and without cached targets. It excludes
+D-Bus and radio delays.
+
 ## Database changes invalidate snapshots
 
 On `device.gattServiceChangedStream`, replace your snapshot by rediscovering the
@@ -249,6 +304,13 @@ Darwin identifies invalidated services; other supported implementations can emit
 an empty list meaning the database changed, not that nothing changed. Serialize
 refresh work, await it, and surface failures instead of discarding an async
 listener future. See [capabilities](capabilities.md) for OS gates.
+
+On Linux, resolved BlueZ characteristic targets are cached per device and
+canonical service and characteristic UUID pair. Device cleanup or database
+invalidation drops only that device's targets. Notification ownership remains
+independent of the lookup cache. To measure local cleanup, compile
+`quick_blue_linux/benchmark/gatt_cache.dart` with `dart compile exe`. The
+benchmark uses fake BlueZ devices and excludes D-Bus and radio delays.
 
 [^source3]: GATT discovery, invalidation and chunked-write tests.
 [^source1]: GATT resolvers, including the opt-in snapshot-bound handle.

@@ -2,7 +2,6 @@ part of 'ble_explorer_page.dart';
 
 class _DeviceResultTile extends StatelessWidget {
   const _DeviceResultTile({
-    super.key,
     required this.result,
     required this.selected,
     required this.onTap,
